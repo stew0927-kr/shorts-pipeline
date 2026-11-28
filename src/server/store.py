@@ -1,0 +1,321 @@
+"""파일 기반 JSON 프로젝트 저장소.
+
+관제실·웹 UI·MCP 브릿지가 모두 같은 곳을 본다. 프로젝트 하나는 폴더 하나이고,
+그 안의 ``story.json`` 이 **단일 진실 공급원**이다(파이프라인 ``StoryScript`` 규격).
+
+    projects/
+      myth-zeus-birth-of-athena/
+        story.json        # 대본 + 설정 (여기만 고치면 된다)
+        build/ output/    # 렌더 산출물(파이프라인이 만든다)
+
+쓰기는 임시 파일 -> ``os.replace`` 로 원자적으로 바꾼다. 여러 요청이 동시에 들어와도
+파일이 반쯤 쓰인 상태로 남지 않게 하려는 것이고, 프로세스 안 동시성은 ``RLock`` 으로 막는다.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from .schema import (
+    DEFAULT_LANG,
+    StoryValidationError,
+    display_title,
+    is_valid_project_id,
+    normalize_lang,
+    normalize_story,
+    project_id_from,
+    resolve_text,
+    story_languages,
+)
+
+log = logging.getLogger(__name__)
+
+STORY_FILENAME = "story.json"
+META_NAMESPACE = "control_room"
+
+
+def utc_now() -> str:
+    """``2026-11-29T03:48:02Z`` 형태의 UTC 시각."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+class ProjectNotFound(KeyError):
+    """프로젝트 폴더/story.json 이 없을 때(404)."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__(project_id)
+        self.project_id = project_id
+
+    def __str__(self) -> str:
+        return f"프로젝트를 찾을 수 없습니다: {self.project_id}"
+
+
+class ProjectExists(ValueError):
+    """같은 id 의 프로젝트가 이미 있을 때(409)."""
+
+    def __init__(self, project_id: str) -> None:
+        super().__init__(project_id)
+        self.project_id = project_id
+
+    def __str__(self) -> str:
+        return f"이미 있는 프로젝트 id 입니다: {self.project_id}"
+
+
+def default_projects_dir() -> Path:
+    """기본 저장 위치: 저장소 루트의 ``projects/`` (환경변수로 덮어쓸 수 있다)."""
+    env = os.environ.get("SHORTS_PROJECTS_DIR")
+    if env:
+        return Path(env).expanduser()
+    return Path(__file__).resolve().parents[2] / "projects"
+
+
+class ProjectStore:
+    """``projects/`` 폴더를 다루는 JSON 저장소."""
+
+    def __init__(self, root: str | Path | None = None) -> None:
+        self._root = Path(root) if root is not None else default_projects_dir()
+        self._lock = threading.RLock()
+
+    # -- 경로 ---------------------------------------------------------------
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    def ensure_root(self) -> Path:
+        self._root.mkdir(parents=True, exist_ok=True)
+        return self._root
+
+    def project_dir(self, project_id: str) -> Path:
+        if not is_valid_project_id(project_id):
+            raise ProjectNotFound(str(project_id))
+        return self._root / project_id
+
+    def story_path(self, project_id: str) -> Path:
+        return self.project_dir(project_id) / STORY_FILENAME
+
+    # -- 조회 ---------------------------------------------------------------
+    def list_projects(self) -> list[dict[str, Any]]:
+        """요약 목록. ``updated_at`` 최신순."""
+        if not self._root.exists():
+            return []
+        summaries: list[dict[str, Any]] = []
+        for path in sorted(self._root.iterdir()):
+            if not path.is_dir() or not is_valid_project_id(path.name):
+                continue
+            story_file = path / STORY_FILENAME
+            if not story_file.is_file():
+                continue
+            try:
+                story = self._read_story(story_file)
+            except (OSError, ValueError) as exc:
+                log.warning("story.json 을 읽지 못해 목록에서 건너뜁니다: %s (%s)", story_file, exc)
+                continue
+            summaries.append(self._summary(path.name, story))
+        summaries.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+        return summaries
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        """프로젝트 상세(대본 필드 + id/타임스탬프/씬 수)."""
+        with self._lock:
+            story = self._read_story(self.story_path(project_id))
+        return self._detail(project_id, story)
+
+    def get_story(self, project_id: str) -> dict[str, Any]:
+        """파이프라인에 그대로 넘길 수 있는 순수 대본 JSON."""
+        with self._lock:
+            return self._read_story(self.story_path(project_id))
+
+    def exists(self, project_id: str) -> bool:
+        try:
+            return self.story_path(project_id).is_file()
+        except ProjectNotFound:
+            return False
+
+    # -- 쓰기 ---------------------------------------------------------------
+    def create_project(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """새 프로젝트 생성. ``id`` 를 주지 않으면 제목에서 만든다."""
+        if not isinstance(payload, Mapping):
+            raise StoryValidationError("프로젝트 본문은 객체여야 합니다.")
+        requested_id = payload.get("id") or payload.get("project_id")
+        with self._lock:
+            self.ensure_root()
+
+            story_hint = payload.get("title") or payload.get("slug")
+            project_id = (
+                str(requested_id).strip()
+                if requested_id
+                else project_id_from(story_hint or payload.get("slug"), payload.get("default_lang") or DEFAULT_LANG)
+            )
+            if not is_valid_project_id(project_id):
+                raise StoryValidationError(
+                    f"프로젝트 id 는 소문자/숫자/._- 만 쓸 수 있습니다(최대 64자): {project_id!r}"
+                )
+            if self.story_path(project_id).exists():
+                if requested_id:
+                    raise ProjectExists(project_id)
+                project_id = self._free_id(project_id)
+
+            story = normalize_story(payload, project_id=project_id)
+            now = utc_now()
+            meta = dict(story.get("meta") or {})
+            meta[META_NAMESPACE] = {
+                **(meta.get(META_NAMESPACE) or {}),
+                "project_id": project_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            story["meta"] = meta
+            self._write_story(project_id, story)
+            return self._detail(project_id, story)
+
+    def update_project(self, project_id: str, patch: Mapping[str, Any]) -> dict[str, Any]:
+        """부분 수정(PUT). 넘어온 필드만 바꾸고 나머지는 유지한다.
+
+        * ``scenes`` 를 주면 씬 목록 전체를 교체한다(웹 UI 의 씬 편집 저장).
+        * ``title`` / ``meta`` 는 기존 값에 언어·키 단위로 병합한다.
+        """
+        if not isinstance(patch, Mapping):
+            raise StoryValidationError("수정 본문은 객체여야 합니다.")
+        with self._lock:
+            current = self._read_story(self.story_path(project_id))
+            merged: dict[str, Any] = dict(current)
+
+            if "title" in patch:
+                merged["title"] = _merge_localized(current.get("title"), patch.get("title"))
+            if "meta" in patch:
+                merged["meta"] = _merge_dict(current.get("meta"), patch.get("meta"))
+            for key, value in patch.items():
+                if key in ("title", "meta", "id", "project_id"):
+                    continue
+                merged[key] = value
+
+            story = normalize_story(merged, project_id=project_id)
+            now = utc_now()
+            meta = dict(story.get("meta") or {})
+            previous = dict(meta.get(META_NAMESPACE) or {})
+            previous.setdefault("created_at", now)
+            previous["project_id"] = project_id
+            previous["updated_at"] = now
+            meta[META_NAMESPACE] = previous
+            story["meta"] = meta
+            self._write_story(project_id, story)
+            return self._detail(project_id, story)
+
+    def update_scene(self, project_id: str, scene_id: str, patch: Mapping[str, Any]) -> dict[str, Any]:
+        """씬 하나만 부분 수정. ``scene_id`` 가 없으면 ``KeyError`` 를 올린다."""
+        if not isinstance(patch, Mapping):
+            raise StoryValidationError("씬 수정 본문은 객체여야 합니다.")
+        with self._lock:
+            story = self._read_story(self.story_path(project_id))
+            scenes = list(story.get("scenes") or [])
+            for index, scene in enumerate(scenes):
+                if str(scene.get("id")) == str(scene_id):
+                    merged = dict(scene)
+                    for key, value in patch.items():
+                        if key in ("id", "scene_id"):
+                            continue
+                        if key in ("narration", "heading", "visual", "asset") and isinstance(value, Mapping):
+                            merged[key] = _merge_localized(scene.get(key), value)
+                        else:
+                            merged[key] = value
+                    scenes[index] = merged
+                    break
+            else:
+                raise KeyError(str(scene_id))
+            return self.update_project(project_id, {"scenes": scenes})
+
+    def delete_project(self, project_id: str) -> None:
+        """프로젝트 폴더를 통째로 지운다."""
+        with self._lock:
+            path = self.project_dir(project_id)
+            if not (path / STORY_FILENAME).is_file():
+                raise ProjectNotFound(project_id)
+            shutil.rmtree(path)
+
+    # -- 내부 ---------------------------------------------------------------
+    def _free_id(self, base: str) -> str:
+        for suffix in range(2, 1000):
+            candidate = f"{base}-{suffix}"
+            if is_valid_project_id(candidate) and not self.story_path(candidate).exists():
+                return candidate
+        raise ProjectExists(base)
+
+    def _read_story(self, path: Path) -> dict[str, Any]:
+        if not path.is_file():
+            raise ProjectNotFound(path.parent.name)
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise StoryValidationError(f"story.json 문법 오류 ({path}): {exc}") from exc
+        if not isinstance(raw, dict):
+            raise StoryValidationError(f"story.json 최상위는 객체여야 합니다: {path}")
+        # 저장된 파일도 한 번 정규화해 규격을 보장한다(외부에서 손으로 고친 경우 대비).
+        return normalize_story(raw, project_id=path.parent.name)
+
+    def _write_story(self, project_id: str, story: Mapping[str, Any]) -> None:
+        path = self.story_path(project_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        payload = json.dumps(dict(story), ensure_ascii=False, indent=2) + "\n"
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _summary(self, project_id: str, story: Mapping[str, Any]) -> dict[str, Any]:
+        control = (story.get("meta") or {}).get(META_NAMESPACE) or {}
+        default_lang = normalize_lang(story.get("default_lang")) or DEFAULT_LANG
+        return {
+            "id": project_id,
+            "slug": story.get("slug"),
+            "title": story.get("title"),
+            "display_title": display_title(story, project_id),
+            "default_lang": default_lang,
+            "languages": story_languages(story),
+            "scene_count": len(story.get("scenes") or []),
+            "created_at": control.get("created_at"),
+            "updated_at": control.get("updated_at"),
+            "story_path": f"{project_id}/{STORY_FILENAME}",
+        }
+
+    def _detail(self, project_id: str, story: Mapping[str, Any]) -> dict[str, Any]:
+        detail = self._summary(project_id, story)
+        detail.update(
+            {
+                "scenes": list(story.get("scenes") or []),
+                "bgm": story.get("bgm"),
+                "meta": story.get("meta") or {},
+                "scene_ids": [scene.get("id") for scene in story.get("scenes") or []],
+                "title_text": resolve_text(story.get("title"), detail["default_lang"], project_id),
+            }
+        )
+        return detail
+
+
+def _merge_localized(base: Any, patch: Any) -> dict[str, str]:
+    """기존 다국어 텍스트에 새 문장을 언어 단위로 덮어쓴다."""
+    merged: dict[str, str] = {}
+    if isinstance(base, Mapping):
+        merged.update({normalize_lang(k): str(v) for k, v in base.items() if v is not None})
+    elif isinstance(base, str) and base.strip():
+        merged[""] = base.strip()
+    if isinstance(patch, Mapping):
+        for key, value in patch.items():
+            if value is None:
+                continue
+            merged[normalize_lang(key)] = str(value)
+    elif isinstance(patch, str) and patch.strip():
+        merged[""] = patch.strip()
+    return merged
+
+
+def _merge_dict(base: Any, patch: Any) -> dict[str, Any]:
+    merged: dict[str, Any] = dict(base) if isinstance(base, Mapping) else {}
+    if isinstance(patch, Mapping):
+        merged.update(patch)
+    return merged

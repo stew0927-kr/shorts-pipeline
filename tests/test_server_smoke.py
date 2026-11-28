@@ -1,0 +1,477 @@
+"""경량 API 서버 · MCP 브릿지 스모크 테스트.
+
+    pip install -r requirements-server.txt
+    python -m pytest tests/test_server_smoke.py -q
+
+서버(TestClient) — 헬스체크, 프로젝트 CRUD, 씬 수정, 렌더 잡 등록/진행률
+브릿지 — 로컬 백엔드로 도구 4종, stdio MCP 서버(하위 프로세스)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from src.mcp_bridge import tools as bridge_tools  # noqa: E402
+from src.server.app import create_app  # noqa: E402
+from src.server.store import ProjectStore  # noqa: E402
+
+TERMINAL = {"succeeded", "failed", "unavailable"}
+
+SAMPLE_SCENES = [
+    {
+        "narration": "밤이 올림포스를 덮었다. 제우스는 예언을 떠올린다.",
+        "heading": "예언",
+        "visual": "2.5D 종이 디오라마, 크림색 달",
+        "duration_hint_s": 8,
+        "mood": "night",
+    },
+    {
+        "id": "scene_02",
+        "narration": {"ko": "그는 메티스를 삼켰다.", "en": "He swallowed Metis whole."},
+        "heading": {"ko": "삼킨 예언", "en": "Swallowed Fate"},
+    },
+]
+
+
+@pytest.fixture()
+def store(tmp_path: Path) -> ProjectStore:
+    return ProjectStore(tmp_path / "projects")
+
+
+@pytest.fixture()
+def client(store: ProjectStore, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SHORTS_RENDER_MODE", "mock")
+    app = create_app(store=store)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _create(client: TestClient, **overrides) -> dict:
+    payload = {
+        "id": "athena-birth",
+        "title": {"ko": "아테나의 탄생", "en": "The Birth of Athena"},
+        "scenes": SAMPLE_SCENES,
+        "meta": {"series": "그리스로마 신화"},
+    }
+    payload.update(overrides)
+    response = client.post("/api/projects", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _wait_job(client: TestClient, job_id: str, timeout: float = 10.0) -> dict:
+    deadline = time.time() + timeout
+    last: dict = {}
+    while time.time() < deadline:
+        response = client.get(f"/api/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        last = response.json()
+        if last["status"] in TERMINAL:
+            return last
+        time.sleep(0.05)
+    raise AssertionError(f"잡이 끝나지 않았습니다: {last}")
+
+
+# ---------------------------------------------------------------------------
+# 서버
+# ---------------------------------------------------------------------------
+def test_health_and_cors(client: TestClient) -> None:
+    response = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "service": "shorts-pipeline"}
+    assert response.headers.get("access-control-allow-origin") == "*"
+
+
+def test_meta_reports_capabilities(client: TestClient) -> None:
+    data = client.get("/api/meta").json()
+    assert data["service"] == "shorts-pipeline"
+    assert data["render_mode"] == "mock"
+    assert isinstance(data["pipeline_available"], bool)
+
+
+def test_project_crud_roundtrip(client: TestClient, store: ProjectStore) -> None:
+    project = _create(client)
+    assert project["id"] == "athena-birth"
+    assert project["scene_count"] == 2
+    assert project["scene_ids"] == ["scene_01", "scene_02"]
+    assert project["display_title"] == "아테나의 탄생"
+    assert project["title_text"] == "아테나의 탄생"
+
+    # 단일 진실 공급원: projects/{id}/story.json
+    story_path = store.story_path("athena-birth")
+    assert story_path.is_file()
+    story = json.loads(story_path.read_text(encoding="utf-8"))
+    assert story["slug"] == "아테나의-탄생"  # 제목에서 만든 슬러그(파이프라인과 같은 규칙)
+    assert story["title"]["ko"] == "아테나의 탄생"
+    assert story["scenes"][0]["narration"]["ko"].startswith("밤이 올림포스를")
+    assert story["meta"]["control_room"]["created_at"]
+
+    listing = client.get("/api/projects").json()
+    assert listing["count"] == 1
+    assert listing["projects"][0]["id"] == "athena-birth"
+
+    updated = client.put(
+        "/api/projects/athena-birth",
+        json={
+            "title": {"ko": "아테나, 지혜의 탄생"},
+            "scenes": [
+                {**story["scenes"][0], "narration": {"ko": "수정된 첫 장면", "en": "Rewritten first scene"}},
+                story["scenes"][1],
+            ],
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["title"]["ko"] == "아테나, 지혜의 탄생"
+    assert body["title"]["en"] == "The Birth of Athena"  # 언어 단위 병합
+    assert body["scenes"][0]["narration"]["en"] == "Rewritten first scene"
+
+    stored = json.loads(story_path.read_text(encoding="utf-8"))
+    assert stored["scenes"][0]["narration"]["ko"] == "수정된 첫 장면"
+
+    assert client.get("/api/projects/no-such-project").status_code == 404
+    assert client.put("/api/projects/no-such-project", json={"title": "x"}).status_code == 404
+
+
+def test_create_generates_id_from_title(client: TestClient) -> None:
+    project = _create(client, id=None, title="Athena Birth")
+    assert project["id"] == "athena-birth"
+    second = _create(client, id=None, title="Athena Birth")
+    assert second["id"] == "athena-birth-2"
+    # 다국어 제목: 기본 언어가 한글이면 ASCII 슬러그가 나오는 쪽(영어)을 쓴다
+    localized = _create(client, id=None, title={"ko": "아테나", "en": "Athena Rising"})
+    assert localized["id"] == "athena-rising"
+
+
+def test_create_validation_errors(client: TestClient) -> None:
+    assert client.post("/api/projects", json={"title": "씬 없음", "scenes": []}).status_code == 400
+    assert client.post("/api/projects", json={"title": "나레이션 없음", "scenes": [{"heading": "x"}]}).status_code == 400
+    duplicate = client.post(
+        "/api/projects",
+        json={
+            "title": "중복",
+            "scenes": [
+                {"id": "same", "narration": "a"},
+                {"id": "same", "narration": "b"},
+            ],
+        },
+    )
+    assert duplicate.status_code == 400 and "중복" in duplicate.text
+    bad_id = client.post("/api/projects", json={"id": "Bad/ID", "title": "x", "scenes": [{"narration": "a"}]})
+    assert bad_id.status_code == 400
+    conflict = client.post(
+        "/api/projects",
+        json={"id": "dup", "title": "dup", "scenes": [{"narration": "a"}]},
+    )
+    assert conflict.status_code == 201
+    assert client.post("/api/projects", json={"id": "dup", "title": "dup", "scenes": [{"narration": "a"}]}).status_code == 409
+
+
+def test_update_single_scene_merges_languages(client: TestClient) -> None:
+    _create(client)
+    response = client.put(
+        "/api/projects/athena-birth/scenes/scene_02",
+        json={"narration": {"en": "He swallowed her whole."}, "mood": "dusk"},
+    )
+    assert response.status_code == 200, response.text
+    scene = response.json()["scene"]
+    assert scene["narration"]["ko"] == "그는 메티스를 삼켰다."
+    assert scene["narration"]["en"] == "He swallowed her whole."
+    assert scene["mood"] == "dusk"
+
+    missing = client.put("/api/projects/athena-birth/scenes/scene_99", json={"mood": "dawn"})
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["scene_ids"] == ["scene_01", "scene_02"]
+
+
+def test_render_job_registration_and_polling(client: TestClient) -> None:
+    _create(client)
+    response = client.post("/api/projects/athena-birth/render", json={"langs": ["ko"], "profile": "default"})
+    assert response.status_code == 202, response.text
+    accepted = response.json()
+    assert accepted["job_id"].startswith("job_")
+    assert accepted["poll_url"] == f"/api/jobs/{accepted['job_id']}"
+
+    job = _wait_job(client, accepted["job_id"])
+    # 이 브랜치에는 src.pipeline 이 없으므로 모의(unavailable)로 정직하게 마감한다.
+    assert job["status"] == "unavailable"
+    assert job["mode"] == "mock"
+    assert job["outputs"] == []
+    assert "파이프라인" in job["message"]
+
+    jobs = client.get("/api/jobs", params={"project_id": "athena-birth"}).json()
+    assert jobs["count"] == 1
+    assert jobs["jobs"][0]["job_id"] == accepted["job_id"]
+
+    assert client.post("/api/projects/nope/render", json={}).status_code == 404
+    assert client.get("/api/jobs/job_missing").status_code == 404
+    assert client.post(
+        "/api/projects/athena-birth/render", json={"mode": "turbo"}
+    ).status_code == 400
+
+
+def test_list_skips_broken_story(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    broken = store.root / "broken-project"
+    broken.mkdir(parents=True)
+    (broken / "story.json").write_text("{not json", encoding="utf-8")
+    listing = client.get("/api/projects").json()
+    assert listing["count"] == 1
+
+
+def test_delete_project(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    assert client.delete("/api/projects/athena-birth").status_code == 204
+    assert not store.story_path("athena-birth").exists()
+    assert client.get("/api/projects/athena-birth").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# MCP 브릿지
+# ---------------------------------------------------------------------------
+@pytest.fixture()
+def local_backend(tmp_path: Path) -> bridge_tools.LocalBackend:
+    return bridge_tools.LocalBackend(projects_dir=tmp_path / "projects", mode="mock")
+
+
+def test_bridge_tool_specs() -> None:
+    names = [tool["name"] for tool in bridge_tools.list_tools()]
+    assert names == [
+        "shorts_create_project",
+        "shorts_update_scene",
+        "shorts_render_video",
+        "shorts_get_status",
+    ]
+    for tool in bridge_tools.list_tools():
+        assert tool["inputSchema"]["type"] == "object"
+        assert tool["description"]
+
+
+def test_bridge_end_to_end(local_backend: bridge_tools.LocalBackend) -> None:
+    created = bridge_tools.invoke(
+        "shorts_create_project",
+        {
+            "title": "브릿지 테스트",
+            "default_lang": "ko",
+            "scenes": [
+                {"narration": "첫 장면", "heading": "시작"},
+                {"narration": "둘째 장면"},
+            ],
+        },
+        backend=local_backend,
+    )
+    project_id = created["project"]["id"]
+    assert created["project"]["scene_count"] == 2
+
+    updated = bridge_tools.invoke(
+        "shorts_update_scene",
+        {"project_id": project_id, "scene_id": "scene_02", "narration": "고친 둘째 장면"},
+        backend=local_backend,
+    )
+    assert updated["scene"]["narration"]["ko"] == "고친 둘째 장면"
+
+    status = bridge_tools.invoke("shorts_get_status", {"project_id": project_id}, backend=local_backend)
+    assert status["project"]["id"] == project_id
+    assert status["latest_job"] is None
+
+    rendered = bridge_tools.invoke("shorts_render_video", {"project_id": project_id}, backend=local_backend)
+    job_id = rendered["job"]["job_id"]
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        job_status = bridge_tools.invoke("shorts_get_status", {"job_id": job_id}, backend=local_backend)["job"]
+        if job_status["status"] in TERMINAL:
+            break
+        time.sleep(0.05)
+    assert job_status["status"] == "unavailable"
+    assert job_status["mode"] == "mock"
+
+    envelope = bridge_tools.call_tool("shorts_get_status", {"project_id": project_id}, backend=local_backend)
+    assert envelope["isError"] is False
+    assert json.loads(envelope["content"][0]["text"])["project"]["id"] == project_id
+
+
+def test_bridge_errors_are_reported(local_backend: bridge_tools.LocalBackend) -> None:
+    unknown = bridge_tools.call_tool("shorts_fly_to_moon", {}, backend=local_backend)
+    assert unknown["isError"] is True
+
+    missing = bridge_tools.call_tool("shorts_get_status", {"project_id": "nope"}, backend=local_backend)
+    assert missing["isError"] is True
+    assert "찾을 수 없" in missing["content"][0]["text"]
+
+    invalid = bridge_tools.call_tool(
+        "shorts_create_project", {"title": "x", "scenes": [{"heading": "나레이션 없음"}]}, backend=local_backend
+    )
+    assert invalid["isError"] is True
+
+
+STUB_PIPELINE = {
+    "src/__init__.py": "",
+    "src/models.py": (
+        "class StoryScript:\n"
+        "    languages = ['ko', 'en']\n"
+        "    scenes = []\n"
+        "    @classmethod\n"
+        "    def from_json(cls, path):\n"
+        "        return cls()\n"
+        "    def validate(self):\n"
+        "        return []\n"
+    ),
+    "src/profile.py": "def load_profile(name):\n    return object()\n",
+    "src/pipeline.py": (
+        "from dataclasses import dataclass, field\n"
+        "from pathlib import Path\n"
+        "\n"
+        "\n"
+        "@dataclass\n"
+        "class BuildOptions:\n"
+        "    work_dir: Path | None = None\n"
+        "    out_dir: Path | None = None\n"
+        "    make_clips: bool = True\n"
+        "    keep_work: bool = True\n"
+        "    dry_run: bool = False\n"
+        "    bgm: Path | None = None\n"
+        "    log: object = print\n"
+        "    voice_overrides: dict = field(default_factory=dict)\n"
+        "\n"
+        "\n"
+        "class _Result:\n"
+        "    def __init__(self, lang, out_dir):\n"
+        "        self.output_path = Path(out_dir) / f'output_{lang}.mp4'\n"
+        "        self.duration_s = 12.5\n"
+        "        self.subtitle_path = None\n"
+        "        self.scenes = []\n"
+        "        self.warnings = []\n"
+        "\n"
+        "\n"
+        "def build_language(script, profile, lang, *, tts=None, renderer=None, options=None):\n"
+        "    options.log(f'[{lang}] 스텁 빌드')\n"
+        "    return _Result(lang, options.out_dir)\n"
+    ),
+}
+
+
+
+def test_render_pipeline_branch_with_stub(tmp_path: Path) -> None:
+    """src.pipeline 이 있는 저장소에서는 렌더가 succeeded 로 끝나고 outputs 가 채워진다.
+
+    실제 파이프라인은 ffmpeg/TTS 가 필요해 CI 에서 돌릴 수 없으므로, 이 테스트는
+    ``src/server``·``src/mcp_bridge`` 를 임시 폴더로 복사하고 계약만 지키는 스텁
+    ``src/pipeline.py`` 를 옆에 두어 어댑터 경로만 검증한다(저장소 상태와 무관하게 동작).
+    """
+    stub = tmp_path / "stub"
+    for package in ("server", "mcp_bridge"):
+        shutil.copytree(
+            ROOT / "src" / package,
+            stub / "src" / package,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    for relative, content in STUB_PIPELINE.items():
+        path = stub / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    script = textwrap.dedent(
+        """
+        import json, time
+        from src.server.jobs import RenderRunner, pipeline_available
+        from src.server.store import ProjectStore
+
+        store = ProjectStore()
+        project = store.create_project({"title": "스텁 프로젝트", "scenes": [{"narration": "한 장면"}]})
+        runner = RenderRunner(store)
+        job = runner.submit(project["id"], {"langs": ["ko", "en"]})
+        current = job
+        for _ in range(300):
+            current = runner.registry.get(job["job_id"])
+            if current["status"] in ("succeeded", "failed", "unavailable"):
+                break
+            time.sleep(0.02)
+        print(json.dumps({"pipeline": pipeline_available(), "job": current}, ensure_ascii=False))
+        """
+    )
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(stub),
+        "SHORTS_PROJECTS_DIR": str(tmp_path / "projects"),
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=str(stub),
+        env=env,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert payload["pipeline"] is True
+    job = payload["job"]
+    assert job["status"] == "succeeded", job
+    assert job["mode"] == "pipeline"
+    assert job["progress"] == 100
+    assert [item["lang"] for item in job["outputs"]] == ["ko", "en"]
+    assert job["outputs"][0]["output_path"].endswith("output_ko.mp4")
+
+
+def test_mcp_stdio_server(tmp_path: Path) -> None:
+    env = {
+        **os.environ,
+        "SHORTS_PROJECTS_DIR": str(tmp_path / "projects"),
+        "SHORTS_RENDER_MODE": "mock",
+        "PYTHONPATH": str(ROOT),
+    }
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "shorts_create_project",
+                "arguments": {
+                    "title": "stdio 테스트",
+                    "scenes": [{"narration": "안녕"}],
+                },
+            },
+        },
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
+    ]
+    stdin = "\n".join(json.dumps(item, ensure_ascii=False) for item in requests) + "\n"
+    completed = subprocess.run(
+        [sys.executable, "-m", "src.mcp_bridge"],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env=env,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.stderr
+    lines = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
+    assert [item["id"] for item in lines] == [1, 2, 3, 4]  # 알림에는 응답하지 않는다
+
+    assert lines[0]["result"]["serverInfo"]["name"] == "shorts-pipeline-bridge"
+    assert len(lines[1]["result"]["tools"]) == 4
+    created = lines[2]["result"]
+    assert created["isError"] is False
+    payload = created["structuredContent"]
+    assert payload["project"]["scene_count"] == 1
+    assert (tmp_path / "projects" / payload["project"]["id"] / "story.json").is_file()
+    assert lines[3]["result"]["isError"] is True
