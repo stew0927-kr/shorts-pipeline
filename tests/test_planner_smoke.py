@@ -246,6 +246,26 @@ class RulePlannerTests(unittest.TestCase):
                 )
         self.assertFalse([w for w in self.plan["warnings"] if "깁니다" in w], self.plan["warnings"])
 
+    def test_english_sentences_start_capitalized(self) -> None:
+        """주제어·모티프를 문장 첫머리에 끼울 때 소문자로 시작하지 않는지."""
+        import re as _re
+
+        plans = [
+            self.plan,
+            RulePlanner(seed=3).generate_plan("흥부와 놀부"),
+            RulePlanner(seed=5).generate_plan("The last prophecy of Zeus"),
+        ]
+        for plan in plans:
+            for scene in plan["scenes"]:
+                english = scene["narration"]["en"]
+                self.assertEqual(english[:1], english[:1].upper(), f"{scene['id']}: {english!r}")
+                for sentence in _re.split(r"(?<=[.!?])\s+", english):
+                    if sentence:
+                        self.assertEqual(
+                            sentence[:1], sentence[:1].upper(),
+                            f"{scene['id']}: 문장 첫머리 소문자 {sentence!r}",
+                        )
+
     def test_deterministic_seed(self) -> None:
         again = RulePlanner(seed=7).generate_plan("제우스의 마지막 예언")
         self.assertEqual(json.dumps(self.plan, ensure_ascii=False), json.dumps(again, ensure_ascii=False))

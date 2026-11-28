@@ -428,11 +428,11 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 "lines": [
                     {
                         "ko": "{subject}. 이 장의 기록은 거기서 시작된다. 배는 돌아왔지만, 선원은 아무도 없었다.",
-                        "en": "{subject_en}. This page begins there. The ship came back with no crew.",
+                        "en": "{Subject_en}. This page begins there. The ship came back with no crew.",
                     },
                     {
                         "ko": "{subject}. 이 이름이 적힌 장은 아직 젖어 있다.",
-                        "en": "{subject_en}. The page bearing that name is still wet.",
+                        "en": "{Subject_en}. The page bearing that name is still wet.",
                     },
                 ],
                 "stage": {
@@ -596,7 +596,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                     },
                     {
                         "ko": "{subject}. 부모는 아이에게 이 이야기를 해 주지 않았다.",
-                        "en": "{subject_en}. The parents never told the children this one.",
+                        "en": "{Subject_en}. The parents never told the children this one.",
                     },
                 ],
                 "stage": {
@@ -670,7 +670,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 "lines": [
                     {
                         "ko": "{motif}가 번쩍이자, 세상이 제자리로 돌아왔다. 그러나 대가는 남았다.",
-                        "en": "{motif_en} flashes, the world snaps back — and the price remains.",
+                        "en": "{motif_en_cap} flashes, the world snaps back — and the price remains.",
                     },
                     {
                         "ko": "장구가 멈추는 순간, 모든 것이 종이처럼 접힌다. 펼치면 이야기가 하나 더 있다.",
@@ -742,7 +742,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             {
                 "role": "setup",
                 "heads": [{"ko": "이야기", "en": "The Tale"}],
-                "lines": [{"ko": "{subject}. 오늘의 이야기는 여기서 시작된다.", "en": "{subject_en}. Today's tale starts here."}],
+                "lines": [{"ko": "{subject}. 오늘의 이야기는 여기서 시작된다.", "en": "{Subject_en}. Today's tale starts here."}],
                 "stage": {
                     "ko": "사물이 놓인 책상 위, 종이 조각이 주변에 흩어져 있다. 하단 1/3은 비워 둔다.",
                     "en": "A desk with the object and paper scraps around it. Keep the lower third clear.",

@@ -119,8 +119,10 @@ class RulePlanner(PlannerProvider):
                     line_pair.get(lang) or line_pair["en"],
                     subject=subjects.get(lang) or subjects["en"],
                     subject_en=subjects["en"],
+                    Subject_en=_capitalize(subjects["en"]),
                     motif=palette.localize(motif, lang if lang in templates.SUPPORTED_LANGUAGES else "en"),
                     motif_en=motif.get("en", ""),
+                    motif_en_cap=_capitalize(motif.get("en", "")),
                     series=series.get(lang) or series["en"],
                     cta=cta.get(lang, ""),
                 )
@@ -225,3 +227,9 @@ def _merge(*lists: Any) -> list[str]:
             if text and text not in merged:
                 merged.append(text)
     return merged
+
+
+def _capitalize(text: str) -> str:
+    """문장 첫머리에 끼울 때 첫 글자만 대문자로."""
+    body = str(text or "").strip()
+    return body[:1].upper() + body[1:] if body else body
