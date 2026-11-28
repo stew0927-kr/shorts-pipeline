@@ -1,0 +1,375 @@
+/* ==========================================================================
+   쇼츠 스튜디오 · 레이아웃
+   웹 3단(독 · 스크립트 · 프리뷰/액션) → 768px 이하 모바일(캡컷 배치)
+   레이아웃 전환은 .studio-wrap 의 컨테이너 폭으로 판단한다.
+   그래서 실제 폰에서도, 웹의 '모바일 미리보기' 프레임에서도 같은 규칙이 적용된다.
+   ========================================================================== */
+
+body {
+  background:
+    radial-gradient(900px 520px at 8% -12%, rgba(142, 164, 240, 0.075), transparent 66%),
+    radial-gradient(760px 520px at 102% 14%, rgba(142, 164, 240, 0.045), transparent 66%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+.app-frame {
+  height: 100dvh;
+  min-height: 0;
+}
+
+.studio-wrap {
+  height: 100%;
+  container-type: inline-size;
+  container-name: studio;
+}
+
+/* ── 스튜디오 그리드 (웹 기본) ────────────────────────────────── */
+.studio {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--dock-w) minmax(0, 1fr) var(--rail-w);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "dock topbar topbar"
+    "dock script rail";
+  gap: var(--gutter);
+  height: 100%;
+  padding: 12px 14px 14px 10px;
+  overflow: hidden;
+}
+
+.dock {
+  grid-area: dock;
+}
+
+.topbar {
+  grid-area: topbar;
+}
+
+.script {
+  grid-area: script;
+}
+
+.rail {
+  grid-area: rail;
+}
+
+/* ── 가운데 스크립트 열: 폭이 넉넉할 때 카드가 덜 늘어나게 ───────── */
+.script-list {
+  padding-inline: max(12px, calc((100% - 820px) / 2));
+}
+
+.script-foot {
+  padding-inline: max(12px, calc((100% - 820px) / 2));
+}
+
+@container studio (max-width: 1240px) {
+  .studio {
+    --rail-w: 336px;
+    --gutter: 12px;
+  }
+
+  .topbar-chips .chip[data-optional] {
+    display: none;
+  }
+
+  .scene-card {
+    grid-template-columns: 24px 82px minmax(0, 1fr);
+  }
+
+  .scene-thumb {
+    width: 82px;
+    height: 104px;
+  }
+}
+
+@container studio (max-width: 1024px) {
+  .studio {
+    --dock-w: 70px;
+    --rail-w: 312px;
+  }
+
+  .dock-item {
+    width: 60px;
+  }
+
+  .script-title h2 {
+    font-size: 18px;
+  }
+
+  .topbar-title span,
+  .topbar-chips {
+    display: none;
+  }
+}
+
+/* ── 모바일 (<= 768px) · 캡컷 모바일 배치 + 포토룸 큰 버튼 ──────── */
+@container studio (max-width: 768px) {
+  .studio {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .dock {
+    display: none;
+  }
+
+  .topbar {
+    flex: none;
+    min-height: 50px;
+    padding: calc(5px + env(safe-area-inset-top)) 10px 5px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: rgba(11, 13, 16, 0.94);
+    box-shadow: none;
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+  }
+
+  .topbar-title h1 {
+    font-size: 16px;
+  }
+
+  .topbar-title span,
+  .topbar-chips,
+  .seg-view,
+  .topbar-divider,
+  .topbar-tools .desk-only {
+    display: none;
+  }
+
+  .topbar-tools {
+    gap: 2px;
+    margin-left: auto;
+  }
+
+  .topbar-tools .btn {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: var(--fs-xs);
+    border-radius: var(--r-pill);
+    background: var(--surface-2);
+  }
+
+  .phone-only {
+    display: inline-flex;
+  }
+
+  .studio {
+    background: var(--bg);
+  }
+
+  .script {
+    display: none;
+  }
+
+  .rail {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-height: 0;
+    border-radius: 0;
+    background: transparent;
+    border: 0;
+  }
+
+  .preview-panel {
+    flex: 1 1 auto;
+    padding: 8px 10px 6px;
+    border: 0;
+    border-radius: 0;
+    background:
+      radial-gradient(120% 80% at 50% 0%, rgba(142, 164, 240, 0.08), transparent 70%),
+      var(--bg);
+    box-shadow: none;
+    min-height: 0;
+  }
+
+  .preview-head {
+    display: none;
+  }
+
+  .stage-wrap {
+    min-height: 0;
+    width: 100%;
+  }
+
+  .stage {
+    height: 100%;
+    max-height: 100%;
+    max-width: 100%;
+    border-radius: 14px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  }
+
+  .transport {
+    padding: 8px 2px 2px;
+  }
+
+  .play-btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .strip {
+    display: flex;
+    order: 2;
+    flex: none;
+    min-height: 104px;
+    padding: 6px 12px 8px;
+    border-top: 1px solid var(--line-soft);
+    background: var(--bg);
+  }
+
+  .actions-panel {
+    order: 3;
+    flex: none;
+    padding: 9px 10px calc(9px + env(safe-area-inset-bottom));
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--surface);
+    box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.3);
+  }
+
+  .actions-head {
+    padding: 0 2px;
+  }
+
+  .actions-head .label {
+    font-size: var(--fs-micro);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .action-grid {
+    margin-top: 7px;
+    gap: 7px;
+    flex: none;
+  }
+
+  .action-btn {
+    min-height: 56px;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+  }
+
+  .action-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+  }
+
+  .action-text strong {
+    font-size: 13.5px;
+  }
+
+  .action-text span {
+    font-size: var(--fs-micro);
+  }
+
+  .palette-row {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  .toast-layer {
+    top: calc(56px + env(safe-area-inset-top));
+    bottom: auto;
+    width: calc(100% - 20px);
+    max-width: none;
+  }
+
+  .toast {
+    width: 100%;
+  }
+
+  .sheet {
+    max-height: 78%;
+  }
+
+  .scene-tools .label {
+    display: none;
+  }
+}
+
+/* 아주 좁은 폰 (360px 이하) */
+@container studio (max-width: 380px) {
+  .action-text span {
+    display: none;
+  }
+
+  .action-btn {
+    min-height: 52px;
+  }
+
+  .strip-card,
+  .strip-add {
+    width: 64px;
+  }
+}
+
+/* ── 웹의 '모바일 미리보기' 프레임 ────────────────────────────── */
+.app-frame[data-view="mobile"] {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(760px 460px at 50% -6%, rgba(142, 164, 240, 0.1), transparent 70%),
+    #07090b;
+}
+
+.app-frame[data-view="mobile"] .studio-wrap {
+  width: 390px;
+  height: min(844px, calc(100dvh - 48px));
+  border-radius: 46px;
+  overflow: hidden;
+  border: 9px solid #1a1e25;
+  background: var(--bg);
+  box-shadow:
+    0 40px 110px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.09),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.8);
+}
+
+.frame-hint {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: rgba(11, 13, 16, 0.72);
+  color: var(--ink-3);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2);
+}
+
+.app-frame[data-view="mobile"] .frame-hint {
+  opacity: 1;
+}
+
+/* ── 프린트 / 모션 최소화 ─────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

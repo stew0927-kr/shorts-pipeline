@@ -1,0 +1,163 @@
+/* ==========================================================================
+   쇼츠 스튜디오 · 디자인 토큰
+   --------------------------------------------------------------------------
+   개인 에이전트 관제실(control-room)의 다크 UI 언어를 그대로 잇는다.
+   - 바탕은 딥 다크 한 겹, 표면은 두 단계(카드 / 카드 위 카드)
+   - 테두리는 '선'이 아니라 '빛의 경계'에 가깝게 아주 옅게
+   - 강조색은 남청 하나. 상태색(초록·파랑·주황)은 점(dot)과 작은 글자에만
+   - 숫자는 tabular-nums, 한글은 keep-all
+   원시 색값은 이 파일에만 둔다. 컴포넌트는 반드시 var(--token)만 쓴다.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ── 바탕 · 표면 ─────────────────────────────────────────────── */
+  --bg: #0b0d10;             /* 페이지 바탕 */
+  --bg-elev: #0f1216;        /* 입력창·눌린 홈 */
+  --surface: #14171c;        /* 기본 카드 */
+  --surface-2: #1b1f26;      /* 카드 위 카드 · 버튼 */
+  --surface-3: #232932;      /* 호버 · 아이콘 타일 */
+  --surface-glass: rgba(17, 20, 25, 0.82);  /* 플로팅 껍데기 */
+  --scrim: rgba(4, 5, 7, 0.66);             /* 시트 뒤 어둠 */
+
+  --line: rgba(255, 255, 255, 0.08);        /* 기본 보더 */
+  --line-soft: rgba(255, 255, 255, 0.05);   /* 카드 안쪽 구분선 */
+  --line-strong: rgba(255, 255, 255, 0.14); /* 호버·팝오버 보더 */
+  --glow: rgba(142, 164, 240, 0.10);        /* 바탕에 스미는 강조광 */
+
+  /* ── 글자 ───────────────────────────────────────────────────── */
+  --ink: #eceef2;            /* 본문 · 제목 */
+  --ink-2: #aab1bd;          /* 보조 설명 */
+  --ink-3: #858d9a;          /* 메타 · 라벨 (작은 글자 금지) */
+  --ink-inverse: #0b0d10;
+
+  /* ── 강조(accent) ───────────────────────────────────────────── */
+  --accent: #8ea4f0;
+  --accent-strong: #aebcf8;
+  --accent-soft: rgba(142, 164, 240, 0.13);
+  --accent-line: rgba(142, 164, 240, 0.34);
+  --on-accent: #0d1014;
+
+  /* ── 상태 ───────────────────────────────────────────────────── */
+  --ok: #6cc28e;             /* 완료 · 정상 · 저장됨 */
+  --info: #79a9f2;           /* 진행 · 정보 */
+  --wait: #e0ae4f;           /* 대기 · 확인 필요 */
+  --danger: #f28b85;         /* 실패 · 삭제 */
+  --ok-soft: rgba(108, 194, 142, 0.14);
+  --info-soft: rgba(121, 169, 242, 0.14);
+  --wait-soft: rgba(224, 174, 79, 0.14);
+  --danger-soft: rgba(242, 139, 133, 0.14);
+
+  /* ── 종이인형(프리뷰 · 썸네일) 팔레트 ───────────────────────────
+     profiles/myth_papercraft.yaml 의 palette 와 맞춘다.
+     순백/순검정 대신 크림 + umber 잉크. */
+  --paper: #f0e2c6;
+  --paper-2: #e3d2b0;
+  --paper-3: #d8c39b;
+  --paper-line: #c9b28c;
+  --terra: #b06a3c;
+  --terra-dark: #7c4526;
+  --terra-deep: #5d331d;
+  --olive: #5b6f4e;
+  --bronze: #d9b46a;
+  --gold: #f2d08a;
+  --umber: #241708;
+  --haze: #c9b28c;
+
+  /* 자막 기본값 (profile: subtitles.primary_colour / outline_colour) */
+  --sub-color: #f6ecd8;
+  --sub-back: rgba(26, 18, 6, 0.44);
+  --sub-outline: #241708;
+
+  /* ── 글꼴 ───────────────────────────────────────────────────── */
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    "Apple SD Gothic Neo", "Noto Sans CJK KR", "Malgun Gothic", system-ui, sans-serif;
+  --font-serif: "Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", serif;
+  --font-mono: "SFMono-Regular", "JetBrains Mono", "Cascadia Mono", Menlo, monospace;
+
+  /* ── 글자 크기 · 줄 높이 ─────────────────────────────────────── */
+  --fs-display: 26px;
+  --fs-title: 18px;
+  --fs-lead: 16px;
+  --fs-body: 15px;
+  --fs-sm: 13px;
+  --fs-xs: 11.5px;
+  --fs-micro: 10.5px;
+  --lh-tight: 1.25;
+  --lh-body: 1.55;
+  --lh-script: 1.72;
+
+  /* ── 간격 (4pt 스케일) ──────────────────────────────────────── */
+  --sp-0: 0px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 28px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* ── 라운드 ─────────────────────────────────────────────────── */
+  --r-2xs: 6px;
+  --r-xs: 8px;
+  --r-sm: 11px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-2xl: 30px;
+  --r-pill: 999px;
+
+  /* ── 그림자 ─────────────────────────────────────────────────── */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 10px 30px rgba(0, 0, 0, 0.42);
+  --shadow-pop: 0 18px 52px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-stage: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  /* ── 움직임 ─────────────────────────────────────────────────── */
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── 레이아웃 ───────────────────────────────────────────────── */
+  --dock-w: 78px;
+  --rail-w: 380px;
+  --gutter: 14px;
+  --topbar-h: 58px;
+  --tap: 44px;               /* 최소 터치 타깃 */
+  --stage-max-h: 560px;
+
+  /* ── 겹침 순서 ──────────────────────────────────────────────── */
+  --z-dock: 30;
+  --z-bar: 40;
+  --z-float: 45;
+  --z-sheet: 50;
+  --z-toast: 60;
+}
+
+/* 대비를 높여 달라고 하면 유리·그림자를 걷고 선을 분명히 한다. */
+@media (prefers-contrast: more) {
+  :root {
+    --ink-2: #c3c9d3;
+    --ink-3: #a6adb9;
+    --line: rgba(255, 255, 255, 0.28);
+    --line-soft: rgba(255, 255, 255, 0.2);
+    --line-strong: rgba(255, 255, 255, 0.42);
+    --surface-glass: #14171c;
+    --accent-line: rgba(174, 188, 248, 0.8);
+  }
+}
+
+/* 움직임을 줄여 달라고 하면 전환을 끈다(애니메이션은 각 컴포넌트에서 무효화). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+  }
+}
