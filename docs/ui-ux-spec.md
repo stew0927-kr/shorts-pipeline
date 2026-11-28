@@ -275,14 +275,29 @@
 
 ### 8.2 붙는 자리
 
-1. **라우트**: `/shorts`(목록) · `/shorts/:slug`(스튜디오). 독의 `쇼츠`가 활성.
-2. **공유 파일**: `data/projects/{slug}/story.json` + `build/{lang}/output.mp4` + `build/{lang}/scenes/{id}.jpg` + `subtitles/{lang}.vtt`. 웹은 이 경로를 정적 서빙하거나 API로 읽는다.
-3. **액션 → API**: `컷 다시 뽑기` = `POST /api/shorts/{slug}/render` `{scene_ids:[…]}`, `MP4 내보내기` = `POST /api/shorts/{slug}/build` `{lang}`, `BGM` = 프로필 오버라이드. 진행은 SSE/폴링으로 단계 리스트에 매핑.
-4. **결정 탭**: `대본 승인`·`내보내기 승인`을 `결정` 카드로 올리고, 카드를 누르면 해당 씬으로 딥링크. 승인 결과는 `스튜디오 → 결정` 순서로 왕복.
-5. **에이전트(텔레그램/Hermes)**: "크툴루 신화 한영 쇼츠 뽑아줘" → `story.json` 생성 → 빌드 → `결정`에 미리보기 카드. 사람이 웹에서 고친 뒤 다시 빌드해도 같은 `story.json`을 쓰므로 이어짐.
-6. **MCP 도구 예시**: `shorts_list`, `shorts_create(script)`, `shorts_build(slug, lang)`, `shorts_status(job)`, `shorts_publish(slug, platform)`.
+같은 시점의 서버·브릿지 구현은 `docs/control-room-integration.md`(경량 FastAPI 서버 + MCP 브릿지)에 정리돼 있다. 이 장은 그 API·도구 이름에 **UI를 1:1로 매핑**한 것이다.
 
----
+1. **라우트**: `/shorts`(목록) · `/shorts/:projectId`(스튜디오). 독의 `쇼츠`가 활성.
+2. **공유 파일**: `projects/{projectId}/story.json` 하나가 단일 진실 공급원. 산출물은 `build/`·`output/`(git 제외), 썸네일은 `build/{lang}/scenes/{sceneId}.jpg`, 자막은 `subtitles/{lang}.vtt`.
+3. **UI 동작 → API**
+
+| UI | 호출 |
+|---|---|
+| 화면 열기 · 목록 | `GET /api/projects` → `GET /api/projects/{projectId}` |
+| 대본 인라인 수정 | `PUT /api/projects/{projectId}/scenes/{sceneId}` (`narration` 중 바꾼 언어만) |
+| 씬 추가·삭제·순서 | `PUT /api/projects/{projectId}` `{ "scenes": [...] }` |
+| 컷 다시 뽑기 | `PUT .../scenes/{sceneId}` 후 `POST /api/projects/{projectId}/render` `{ "stills_only": true, "profile": "myth_papercraft" }` → `job_id` |
+| MP4 내보내기 | `POST /api/projects/{projectId}/render` `{ "langs": ["ko","en"], "profile": "myth_papercraft" }` → `job_id`, `poll_url` |
+| 진행률·단계 | `GET /api/jobs/{job_id}` 1.5초 폴링 → `status`(`queued/running/succeeded/failed/unavailable`), `progress`, `message`, `outputs[]` |
+| BGM 비율 | `PUT /api/projects/{projectId}`의 `bgm` 또는 렌더 본문 `bgm` |
+| 상단 상태 칩 | `GET /api/health`(5~10초) + `GET /api/meta`(`pipeline_available`) |
+| “자동 저장됨” | 응답의 `updated_at` |
+
+> **API 확장 필요**: 현재 `RenderIn`에는 `scene_ids`가 없어 “이 컷만 다시 뽑기”가 전체 스틸 렌더가 된다. 씬 단위 렌더를 지원하려면 `POST /api/projects/{id}/render`에 `scene_ids[]`를 추가하고, `stills_only`와 함께 받아야 한다. 프로토타입은 이 자리를 시뮬레이션으로 채웠다.
+
+4. **결정 탭**: 렌더는 시간·자원을 쓰므로 `kind: "shorts.render"` 카드(프로젝트·씬·언어·프로필·최근 저장·파이프라인 유무)를 올리고, 승인 시 `action.tool`/`arguments` 그대로 MCP 호출 → 잡 상태를 카드에 갱신. 스튜디오에서 “승인 대기” 씬으로 딥링크한다.
+5. **에이전트(텔레그램/Hermes)**: “아테나 탄생 한영 쇼츠 뽑아줘” → `shorts_create_project` → `shorts_update_scene` 다듬기 → 승인 → `shorts_render_video` → `shorts_get_status` 폴링. 사람이 웹에서 고쳐도 같은 `story.json`을 쓰므로 이어진다.
+6. **MCP 도구**: `shorts_create_project` · `shorts_update_scene` · `shorts_render_video` · `shorts_get_status` 4종(브릿지는 stdio 또는 `SHORTS_API_BASE_URL` HTTP).
 
 ## 9. 접근성
 
