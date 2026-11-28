@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 빌드 산출물 (영상/임시 파일은 저장소에 넣지 않는다)
+output/
+build/
+frames/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.m4a
+*.ass.bak
+!examples/**/*.json
+
+# 작업 폴더
+.papercraft_work/
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

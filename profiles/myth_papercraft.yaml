@@ -1,0 +1,106 @@
+# 신화 2.5D 종이인형 프리셋
+# ------------------------------------------------------------------
+# 첫 채널 컨셉: 그리스로마·크툴루 등 신화를 2.5D 종이 디오라마로 만들고
+# 한국어/영어(확장: 일본어·중국어) 나레이션 + BGM + 자막을 한 번에 뽑는다.
+#
+# default.yaml 을 상속하고 "신화/종이"에 해당하는 값만 덮어쓴다.
+# 팔레트 규칙은 xikhar/papercraft 의 references/palettes.md 를 따른다:
+#   - 한 가지 주 색가족(테라코타·청동) + muted ground + 크림 종이
+#   - 순백/순검정 금지(크림 + umber 잉크)
+#   - 강조색은 1~2개, 화면의 5% 이하
+name: myth_papercraft
+extends: default.yaml
+description: "신화 쇼츠 · 2.5D 종이인형 · 다국어(ko/en) 나레이션+BGM+자막 · 9:16"
+default_lang: ko
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  crf: 19          # 종이 질감/그레인이 뭉개지지 않게 살짝 높은 화질
+  preset: medium      # 느리지만 더 고운 결과는 slow (CPU 여유 있을 때)
+  pix_fmt: yuv420p
+
+audio:
+  narration_gain_db: 0
+  bgm_gain_db: -19        # 나레이션이 주인공: BGM 은 낮게 깔고
+  head_padding_s: 0.30
+  tail_padding_s: 0.65
+  fade_out_s: 0.8
+  ducking:
+    enabled: true
+    threshold: 0.05       # 말이 들어오면 BGM 이 확실히 물러난다
+    ratio: 10
+    attack_ms: 20
+    release_ms: 420
+
+subtitles:
+  font_name: "Noto Serif KR"   # 신화 톤: 명조 계열. 없으면 렌더러가 대체 폰트 사용
+  font_size: 54
+  primary_colour: "#f6ecd8"    # 크림 (순백 금지)
+  secondary_colour: "#d9b46a"  # 청동/금
+  outline_colour: "#241708"    # umber 잉크
+  back_colour: "#1a1206"
+  back_alpha: 90
+  outline: 3.2
+  shadow: 2
+  border_style: 1
+  alignment: 2
+  margin_v: 250
+  margin_h: 88
+  max_chars_per_line: 18
+  max_lines: 2
+  fade_ms: 160
+
+tts:
+  provider: edge_tts
+  rate: "-4%"                  # 조금 느린 서사 톤
+  pitch: "-2Hz"
+  # 한 사람이 여러 언어를 읽는 멀티링구얼 음성: 언어가 바뀌어도 같은 화자 느낌
+  # (제공되지 않는 멀티링구얼 음성은 어댑터가 표준 음성으로 자동 대체한다)
+  voice_by_lang:
+    ko: ko-KR-HyunsuMultilingualNeural
+    en: en-US-BrianMultilingualNeural
+    ja: ja-JP-NanamiNeural
+    zh: zh-CN-XiaoxiaoNeural
+
+renderer:
+  name: papercraft
+  options:
+    # papercraft 스킬 사본 위치 (npx skills add xikhar/papercraft 후)
+    #   export PAPERCRAFT_HOME=~/.agents/skills/papercraft
+    papercraft_home: null
+    # papercraft 로 만든 프로젝트 폴더. 없으면 아래 fallback 이 대신 그린다.
+    project: null
+    page: index.html
+    size: reel                       # 1080x1920
+    shot_timeline: "scene:timeline={duration},{fps}"
+    shot_still: "still:time={still_time}"
+    fallback: simple_card            # 아트/스킬이 아직 없을 때 쓰는 기본 종이 카드
+    fallback_options:
+      heading_size: 104
+      body_size: 40
+      series_label: "MYTH · PAPERCRAFT"
+      footer_text: "MYTH PAPERCRAFT"
+    extra_args: []
+
+output:
+  dir: output
+  work_dir: build
+  filename: "output_{lang}.mp4"
+
+# 신화/종이 팔레트: 테라코타·청동 주가족 + 양피지 바탕 + 올리브/에게해 보조
+palette:
+  page: "#f0e2c6"          # 양피지
+  page_dark: "#e3d2b0"
+  ground_light: "#d8c39b"  # 바랜 모래/석회
+  ground_dark: "#a8895f"
+  subject: "#b06a3c"       # 테라코타
+  subject_dark: "#7c4526"
+  accent: "#a8452f"        # 도기 적갈
+  accent_alt: "#5b6f4e"    # 올리브
+  ink: "#241708"           # umber 잉크
+  edge_light: "#fff6e3"
+  haze: "#c9b28c"
+  leak: "#d9a25e"          # 햇빛이 종이를 통과하는 색
+  key_light: "#ffd9a8"
