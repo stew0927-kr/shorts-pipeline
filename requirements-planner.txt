@@ -1,0 +1,6 @@
+# 1단계 대본 플래너(src/planner)만 돌려 볼 때의 최소 의존성.
+# 저장소 루트 requirements.txt 가 병합되면 그쪽을 쓰면 된다(pyyaml 은 이미 포함).
+pyyaml>=6.0
+
+# 개발/테스트
+pytest>=8.0

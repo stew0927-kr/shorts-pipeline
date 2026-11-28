@@ -1,0 +1,694 @@
+{
+  "schema": "shorts-pipeline/plan@1",
+  "slug": "바다-밑에서-잠든-크툴루의-도시",
+  "title": {
+    "ko": "바다 밑에서 잠든 크툴루의 도시",
+    "en": "Cthulhu — A Record from the Deep"
+  },
+  "default_lang": "ko",
+  "languages": [
+    "ko",
+    "en"
+  ],
+  "palette": {
+    "name": "cthulhu_abyss",
+    "label": {
+      "ko": "크툴루·심연",
+      "en": "Cthulhu Abyss"
+    },
+    "series": {
+      "ko": "크툴루 신화",
+      "en": "Cthulhu Mythos"
+    },
+    "colors": {
+      "page": "#e7dcc2",
+      "page_dark": "#d8caa9",
+      "ground_light": "#9aada4",
+      "ground_dark": "#6f8a83",
+      "subject": "#2f6b6a",
+      "subject_dark": "#1d4747",
+      "accent": "#6b5a86",
+      "accent_alt": "#b08a4f",
+      "ink": "#141b20",
+      "edge_light": "#f0e6cf",
+      "haze": "#8fa6a6",
+      "leak": "#3a5f74",
+      "key_light": "#bcd6cf"
+    },
+    "swatches": [
+      {
+        "name": {
+          "ko": "심해 청록",
+          "en": "deep-sea teal"
+        },
+        "hex": "#2f6b6a"
+      },
+      {
+        "name": {
+          "ko": "안개 보라",
+          "en": "mist violet"
+        },
+        "hex": "#6b5a86"
+      },
+      {
+        "name": {
+          "ko": "고서 양피지",
+          "en": "grimoire parchment"
+        },
+        "hex": "#e7dcc2"
+      },
+      {
+        "name": {
+          "ko": "놋쇠 포인트",
+          "en": "aged brass"
+        },
+        "hex": "#b08a4f"
+      },
+      {
+        "name": {
+          "ko": "청록 잉크",
+          "en": "teal ink"
+        },
+        "hex": "#141b20"
+      }
+    ],
+    "paper": {
+      "stock": "#e7dcc2",
+      "texture": {
+        "ko": "오래된 고서 한지. 모서리는 갈색으로 눌리고, 양피지 섬유가 비스듬히 보인다",
+        "en": "aged grimoire paper, browned at the edges, parchment fibres showing at a slant"
+      },
+      "edge": {
+        "ko": "젖은 듯 살짝 들뜬 재단면, 그림자는 청록 잉크",
+        "en": "cut edges slightly lifted as if damp, shadows in teal ink"
+      }
+    },
+    "visual_words": {
+      "ko": "고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하",
+      "en": "grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%"
+    }
+  },
+  "audio": {
+    "preset": "cthulhu_abyss",
+    "bgm": {
+      "ko": "저음 드론 위에 종이 갈리는 소리와 물소리, 아주 먼 합창이 겹친다 (48 BPM, A minor)",
+      "en": "a low drone under paper crackle and water hum, with a choir very far away (48 BPM, A minor)"
+    },
+    "tempo_bpm": 48,
+    "key": "A minor",
+    "sfx": [
+      {
+        "name": {
+          "ko": "젖은 종이가 붙는 소리",
+          "en": "wet paper peeling"
+        },
+        "cue": "hook"
+      },
+      {
+        "name": {
+          "ko": "낮은 심장 박동",
+          "en": "low heartbeat thud"
+        },
+        "cue": "turn"
+      },
+      {
+        "name": {
+          "ko": "드론이 한 번 부풀어 오르는 소리",
+          "en": "drone swell"
+        },
+        "cue": "climax"
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "scene_01",
+      "role": "hook",
+      "time_range_s": [
+        0.0,
+        3.8
+      ],
+      "narration": {
+        "ko": "바다는 기록을 젖은 채로 둔다.",
+        "en": "The sea keeps its records wet."
+      },
+      "camera": {
+        "move": "slow_push_in",
+        "speed": "slow",
+        "easing": "ease_in_out",
+        "label": {
+          "ko": "천천히 밀고 들어가기",
+          "en": "slow push in"
+        },
+        "describe": {
+          "ko": "카메라가 아주 천천히 앞으로 밀고 들어간다. 레이어 간격이 좁아지며 종이 두께와 그림자가 드러난다.",
+          "en": "The camera pushes in very slowly; layer gaps narrow and the paper thickness and shadows show."
+        }
+      },
+      "lighting": {
+        "preset": "aquatic",
+        "key": "#bcd6cf",
+        "fill": "#4f7f86",
+        "leak": "#2d5f6b",
+        "haze": "#5f8a8a"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "물빛 커튼",
+            "en": "water-light curtain"
+          },
+          "layer": 5,
+          "depth": "sky",
+          "group": "sky",
+          "material": "tissue",
+          "motion": "drift"
+        },
+        {
+          "name": {
+            "ko": "룬이 새겨진 기둥",
+            "en": "rune pillar"
+          },
+          "layer": 4,
+          "depth": "far",
+          "group": "far",
+          "material": "card",
+          "motion": "glow"
+        },
+        {
+          "name": {
+            "ko": "종이 촛대",
+            "en": "paper candlestick"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        }
+      ],
+      "mood": "aquatic",
+      "transition": "cut",
+      "duration_hint_s": 3.8,
+      "heading": {
+        "ko": "젖은 기록",
+        "en": "The Wet Record"
+      },
+      "visual": {
+        "ko": "심해로 내려가는 시점. 물빛 커튼이 겹겹이 지나가고, 가라앉은 기록 위로 빛이 떨어진다. 하단 1/3은 비워 둔다. 레이어(앞->뒤): 정면을 보는 형체, 종이 촛대, 룬이 새겨진 기둥, 물빛 커튼. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 수중(aquatic), 카메라가 아주 천천히 앞으로 밀고 들어간다. 레이어 간격이 좁아지며 종이 두께와 그림자가 드러난다.",
+        "en": "Descending into the deep: water-light curtains pass in layers, light falling on sunken records. Keep the lower third clear. Layers (front to back): a shape facing the frame, paper candlestick, rune pillar, water-light curtain. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting underwater (aquatic). The camera pushes in very slowly; layer gaps narrow and the paper thickness and shadows show."
+      }
+    },
+    {
+      "id": "scene_02",
+      "role": "setup",
+      "time_range_s": [
+        3.8,
+        13.1
+      ],
+      "narration": {
+        "ko": "바다 밑에서 잠든 크툴루의 도시. 이 장의 기록은 거기서 시작된다. 배는 돌아왔지만, 선원은 아무도 없었다.",
+        "en": "Cthulhu. This page begins there. The ship came back with no crew."
+      },
+      "camera": {
+        "move": "tilt_down",
+        "speed": "slow",
+        "easing": "ease_in_out",
+        "label": {
+          "ko": "아래로 내려보기",
+          "en": "tilt down"
+        },
+        "describe": {
+          "ko": "카메라가 아래로 기울며 바닥에 놓인 사물로 시선을 내린다.",
+          "en": "The camera tilts down, settling the eye on a prop placed on the ground layer."
+        }
+      },
+      "lighting": {
+        "preset": "mist",
+        "key": "#cfe0da",
+        "fill": "#8d9bb0",
+        "leak": "#4f6f74",
+        "haze": "#9fb3b0"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "촛불 하나",
+            "en": "single candle"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "foil_brass",
+          "motion": "flicker"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "깨진 등대 렌즈",
+            "en": "broken lighthouse lens"
+          },
+          "layer": 2,
+          "depth": "near",
+          "group": "near",
+          "material": "foil_brass",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "심해의 종",
+            "en": "bell of the deep"
+          },
+          "layer": 1,
+          "depth": "foreground",
+          "group": "props",
+          "material": "foil_brass",
+          "motion": "sway"
+        }
+      ],
+      "mood": "mist",
+      "transition": "fade",
+      "duration_hint_s": 9.3,
+      "heading": {
+        "ko": "돌아온 배",
+        "en": "The Ship Returned"
+      },
+      "visual": {
+        "ko": "고서가 쌓인 방. 촛불 하나와 젖은 항해 일지가 펼쳐져 있고, 창밖은 안개 보라. 하단 1/3은 비워 둔다. 레이어(앞->뒤): 심해의 종, 깨진 등대 렌즈, 정면을 보는 형체, 촛불 하나. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 안개(mist), 카메라가 아래로 기울며 바닥에 놓인 사물로 시선을 내린다.",
+        "en": "A room stacked with old books: one candle, a wet ship log lying open, mist violet outside the window. Keep the lower third clear. Layers (front to back): bell of the deep, broken lighthouse lens, a shape facing the frame, single candle. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting mist (mist). The camera tilts down, settling the eye on a prop placed on the ground layer."
+      }
+    },
+    {
+      "id": "scene_03",
+      "role": "rise",
+      "time_range_s": [
+        13.1,
+        19.8
+      ],
+      "narration": {
+        "ko": "고서의 활자는 읽을수록 많아진다. 어제는 없던 문장이 오늘은 세 줄이다.",
+        "en": "The old book has more letters each read. Three lines today that were not there yesterday."
+      },
+      "camera": {
+        "move": "lateral_pan_left",
+        "speed": "medium",
+        "easing": "linear",
+        "label": {
+          "ko": "왼쪽으로 흐르기",
+          "en": "lateral pan left"
+        },
+        "describe": {
+          "ko": "카메라가 왼쪽으로 평행 이동한다. 화면 가장자리에서 다음 레이어가 미리 보인다.",
+          "en": "The camera slides left; the next layer is already visible at the frame edge."
+        }
+      },
+      "lighting": {
+        "preset": "aquatic",
+        "key": "#bcd6cf",
+        "fill": "#4f7f86",
+        "leak": "#2d5f6b",
+        "haze": "#5f8a8a"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "거대한 그림자",
+            "en": "vast shadow"
+          },
+          "layer": 4,
+          "depth": "far",
+          "group": "far",
+          "material": "tissue",
+          "motion": "swell"
+        },
+        {
+          "name": {
+            "ko": "종이 촛대",
+            "en": "paper candlestick"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "젖은 항해 일지",
+            "en": "wet ship log"
+          },
+          "layer": 2,
+          "depth": "near",
+          "group": "near",
+          "material": "parchment",
+          "motion": "none"
+        }
+      ],
+      "mood": "aquatic",
+      "transition": "fade",
+      "duration_hint_s": 6.7,
+      "heading": {
+        "ko": "늘어난 문장",
+        "en": "Extra Lines"
+      },
+      "visual": {
+        "ko": "벽을 따라 무늬가 자란다. 종이 조각이 벽에서 조금씩 들뜨고, 그림자가 길어진다. 하단 1/3은 비워 둔다. 레이어(앞->뒤): 젖은 항해 일지, 정면을 보는 형체, 종이 촛대, 거대한 그림자. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 수중(aquatic), 카메라가 왼쪽으로 평행 이동한다. 화면 가장자리에서 다음 레이어가 미리 보인다.",
+        "en": "A pattern grows along the wall; paper pieces lift slightly off it and shadows lengthen. Keep the lower third clear. Layers (front to back): wet ship log, a shape facing the frame, paper candlestick, vast shadow. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting underwater (aquatic). The camera slides left; the next layer is already visible at the frame edge."
+      }
+    },
+    {
+      "id": "scene_04",
+      "role": "turn",
+      "time_range_s": [
+        19.8,
+        26.2
+      ],
+      "narration": {
+        "ko": "연구자는 기록을 믿으려 했다. 그러나 기록이 먼저 그를 관찰하고 있었다.",
+        "en": "The researcher tried to trust the record. The record had been watching him first."
+      },
+      "camera": {
+        "move": "rack_focus_layers",
+        "speed": "slow",
+        "easing": "ease_in_out",
+        "label": {
+          "ko": "레이어 초점 이동",
+          "en": "layer rack focus"
+        },
+        "describe": {
+          "ko": "초점이 앞 레이어에서 뒤 레이어로 넘어간다. 뒤에 있던 형체가 처음으로 선명해진다.",
+          "en": "Focus racks from the near layer to the far one; a shape in the back sharpens for the first time."
+        }
+      },
+      "lighting": {
+        "preset": "night",
+        "key": "#c8d6ff",
+        "fill": "#7890d0",
+        "leak": "#26368a",
+        "haze": "#16233f"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "종이 촛대",
+            "en": "paper candlestick"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "젖은 항해 일지",
+            "en": "wet ship log"
+          },
+          "layer": 2,
+          "depth": "near",
+          "group": "near",
+          "material": "parchment",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "점성술 도해",
+            "en": "astrolabe chart"
+          },
+          "layer": 1,
+          "depth": "foreground",
+          "group": "props",
+          "material": "parchment",
+          "motion": "rotate"
+        }
+      ],
+      "mood": "night",
+      "transition": "fade",
+      "duration_hint_s": 6.4,
+      "heading": {
+        "ko": "관찰당한 자",
+        "en": "The Watched"
+      },
+      "visual": {
+        "ko": "인물의 어깨 너머. 고서의 활자가 화면 밖을 향해 배열되어 있다. 하단 1/3은 비워 둔다. 레이어(앞->뒤): 점성술 도해, 젖은 항해 일지, 정면을 보는 형체, 종이 촛대. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 밤(night), 초점이 앞 레이어에서 뒤 레이어로 넘어간다. 뒤에 있던 형체가 처음으로 선명해진다.",
+        "en": "Over the figure's shoulder: the letters in the old book are arranged facing out of the frame. Keep the lower third clear. Layers (front to back): astrolabe chart, wet ship log, a shape facing the frame, paper candlestick. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting night (night). Focus racks from the near layer to the far one; a shape in the back sharpens for the first time."
+      }
+    },
+    {
+      "id": "scene_05",
+      "role": "climax",
+      "time_range_s": [
+        26.2,
+        33.8
+      ],
+      "narration": {
+        "ko": "눈이 뜬다. 종이로 접힌 눈이, 화면 밖을 본다.",
+        "en": "An eye opens. A folded paper eye, looking past the frame."
+      },
+      "camera": {
+        "move": "pop_up_reveal",
+        "speed": "fast",
+        "easing": "ease_out",
+        "label": {
+          "ko": "펼쳐지며 드러나기",
+          "en": "pop-up reveal"
+        },
+        "describe": {
+          "ko": "접혀 있던 조각이 팝업처럼 펼쳐지며 중심 피사체를 드러낸다. 카메라는 고정, 조각만 움직인다.",
+          "en": "A folded piece pops open to reveal the subject; the camera holds still while the piece moves."
+        }
+      },
+      "lighting": {
+        "preset": "aquatic",
+        "key": "#bcd6cf",
+        "fill": "#4f7f86",
+        "leak": "#2d5f6b",
+        "haze": "#5f8a8a"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "물빛 커튼",
+            "en": "water-light curtain"
+          },
+          "layer": 5,
+          "depth": "sky",
+          "group": "sky",
+          "material": "tissue",
+          "motion": "drift"
+        },
+        {
+          "name": {
+            "ko": "고서 더미",
+            "en": "grimoire stack"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "parchment",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        },
+        {
+          "name": {
+            "ko": "인장 반지",
+            "en": "signet ring"
+          },
+          "layer": 1,
+          "depth": "foreground",
+          "group": "props",
+          "material": "foil_brass",
+          "motion": "none"
+        }
+      ],
+      "mood": "aquatic",
+      "transition": "cut",
+      "duration_hint_s": 7.6,
+      "heading": {
+        "ko": "눈을 뜨다",
+        "en": "It Opens Its Eyes"
+      },
+      "visual": {
+        "ko": "심해의 종이가 젖어 들고, 접힌 조각이 천천히 펼쳐진다. 물빛이 한 번 번쩍인다. 하단 1/3은 비워 둔다. 레이어(앞->뒤): 인장 반지, 정면을 보는 형체, 고서 더미, 물빛 커튼. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 수중(aquatic), 접혀 있던 조각이 팝업처럼 펼쳐지며 중심 피사체를 드러낸다. 카메라는 고정, 조각만 움직인다.",
+        "en": "The deep's paper soaks through and folded pieces open slowly; the water light flashes once. Keep the lower third clear. Layers (front to back): signet ring, a shape facing the frame, grimoire stack, water-light curtain. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting underwater (aquatic). A folded piece pops open to reveal the subject; the camera holds still while the piece moves."
+      }
+    },
+    {
+      "id": "scene_06",
+      "role": "resolve",
+      "time_range_s": [
+        33.8,
+        41.9
+      ],
+      "narration": {
+        "ko": "기록은 여기서 끝나지 않는다. 다음 장은 아직 젖어 있다. 심연은 매주 한 겹씩. 저장해 두어라.",
+        "en": "The record does not end here. The next page is still wet. One layer deeper every week. Save it."
+      },
+      "camera": {
+        "move": "slow_pull_out",
+        "speed": "slow",
+        "easing": "ease_out",
+        "label": {
+          "ko": "천천히 물러나기",
+          "en": "slow pull out"
+        },
+        "describe": {
+          "ko": "카메라가 천천히 뒤로 물러난다. 디오라마 전체가 한 장의 종이 그림처럼 정리된다.",
+          "en": "The camera pulls back slowly until the whole diorama reads as one printed sheet."
+        }
+      },
+      "lighting": {
+        "preset": "night",
+        "key": "#c8d6ff",
+        "fill": "#7890d0",
+        "leak": "#26368a",
+        "haze": "#16233f"
+      },
+      "papercraft_elements": [
+        {
+          "name": {
+            "ko": "심해 청록 안개",
+            "en": "teal deep fog"
+          },
+          "layer": 5,
+          "depth": "sky",
+          "group": "sky",
+          "material": "tissue",
+          "motion": "drift"
+        },
+        {
+          "name": {
+            "ko": "룬이 새겨진 기둥",
+            "en": "rune pillar"
+          },
+          "layer": 4,
+          "depth": "far",
+          "group": "far",
+          "material": "card",
+          "motion": "glow"
+        },
+        {
+          "name": {
+            "ko": "촛불 하나",
+            "en": "single candle"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "foil_brass",
+          "motion": "flicker"
+        },
+        {
+          "name": {
+            "ko": "정면을 보는 형체",
+            "en": "a shape facing the frame"
+          },
+          "layer": 3,
+          "depth": "mid",
+          "group": "mid",
+          "material": "card",
+          "motion": "none"
+        }
+      ],
+      "mood": "night",
+      "transition": "fade",
+      "duration_hint_s": 8.1,
+      "heading": {
+        "ko": "아직 젖은 장",
+        "en": "Still Wet"
+      },
+      "visual": {
+        "ko": "물이 다시 어두워진다. 화면 아래쪽은 자막을 위해 비워 두고, 종이 가장자리만 남긴다. 레이어(앞->뒤): 정면을 보는 형체, 촛불 하나, 룬이 새겨진 기둥, 심해 청록 안개. 팔레트: 고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하. 조명 밤(night), 카메라가 천천히 뒤로 물러난다. 디오라마 전체가 한 장의 종이 그림처럼 정리된다. 하단 1/3은 플랫폼 자막을 위해 비워 둔다.",
+        "en": "The water darkens again. Keep the lower third for captions, leaving only paper edges. Layers (front to back): a shape facing the frame, single candle, rune pillar, teal deep fog. Palette: grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%. Lighting night (night). The camera pulls back slowly until the whole diorama reads as one printed sheet."
+      }
+    }
+  ],
+  "meta": {
+    "planner": "rule",
+    "idea": "바다 밑에서 잠든 크툴루의 도시",
+    "template": "크툴루·심연",
+    "palette": "cthulhu_abyss",
+    "scene_count": 6,
+    "target_duration_s": 38.0,
+    "duration_s": 41.9,
+    "languages": [
+      "ko",
+      "en"
+    ],
+    "beats": [
+      "hook",
+      "setup",
+      "rise",
+      "turn",
+      "climax",
+      "resolve"
+    ],
+    "profile": {
+      "palette": "cthulhu_abyss",
+      "scenes": 6,
+      "duration_s": 38.0,
+      "seed": "7"
+    },
+    "seed": "7",
+    "motif": {
+      "ko": "종이 촉수",
+      "en": "paper tentacles"
+    }
+  },
+  "warnings": [
+    "'en' 대본의 주제어를 고유명사 표 기준 'Cthulhu'로 옮겼습니다 (다른 후보: the sea, city). 원문 전체를 번역하려면 LLM 플래너를 쓰세요."
+  ]
+}

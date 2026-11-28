@@ -1,0 +1,388 @@
+# 신화 · 전래동화 2.5D 종이인형 쇼츠 팔레트 프리셋
+# ---------------------------------------------------------------------------
+# 1단계 "아이디어 → 다국어 대본" 플래너가 대본과 함께 물려주는 시각/청각 프리셋이다.
+# 여기 값은 다음 단계(렌더러 · TTS · BGM · 합성기)가 그대로 소비할 수 있게 역할(role)로
+# 적혀 있다. 색 이름은 장식이고, 실제로 쓰이는 것은 `colors` 의 역할 키다.
+#
+# 규칙 (xikhar/papercraft references/palettes.md 를 따른다)
+#   - 한 가지 주 색가족 + muted ground + 크림 종이. 순백(#ffffff)·순검정(#000000) 금지.
+#   - subject 가 주인공 색, ground 는 subject 보다 paler/덜 진하게.
+#   - accent 는 1~2개, 화면의 5% 이하. ink 는 가장 어두운 주 색을 umber 쪽으로 민 색.
+#   - 같은 프로젝트에서 무드가 바뀌어도 종이 바탕색과 등불색은 고정한다.
+#
+# 새 프리셋을 추가할 때
+#   1) `palettes:` 아래에 항목 하나를 추가하고 `template:` 에 greek/cthulhu/folktale/generic 중
+#      하나를 적는다(대본 문장 템플릿 선택).
+#   2) colors 의 13개 역할 키를 모두 채운다(빠진 키는 로더가 거부한다).
+#   3) lights · bgm · sfx · scene_parts · motifs 를 채우면 대본의 camera/lighting/
+#      papercraft_elements 지시가 자동으로 이 값들로 만들어진다.
+version: 1
+default: greek_olympus
+
+palettes:
+  # -------------------------------------------------------------------------
+  # 그리스 · 올림포스: 대리석 화이트 + 올림푸스 골드 + 밤하늘 네이비
+  # -------------------------------------------------------------------------
+  greek_olympus:
+    template: greek
+    label: {ko: "그리스·올림포스", en: "Greek Olympus"}
+    series: {ko: "그리스로마 신화", en: "Greek Myth"}
+    description:
+      ko: "대리석 화이트 종이에 금박을 얹은 신전 디오라마. 밤은 네이비 한 겹으로만 어둡게."
+      en: "A temple diorama on marble-white stock with brass foil. Night is darkened only with one navy sheet."
+    keywords:
+      - 그리스
+      - 로마
+      - 올림포스
+      - 제우스
+      - 헤라
+      - 아테나
+      - 아폴론
+      - 아르테미스
+      - 포세이돈
+      - 하데스
+      - 헤라클레스
+      - 페르세포네
+      - 메티스
+      - 메두사
+      - 미노타우로스
+      - 트로이
+      - 오디세우스
+      - 이카루스
+      - 판도라
+      - 신전
+      - 판테온
+      - greek
+      - roman
+      - olympus
+      - zeus
+      - athena
+      - apollo
+      - poseidon
+      - hades
+      - hercules
+      - persephone
+      - medusa
+      - minotaur
+      - troy
+      - odysseus
+      - icarus
+      - pandora
+      - temple
+    paper:
+      stock: "#f4ead6"
+      texture:
+        ko: "한지 두 장을 겹쳐 누른 결 위에 대리석 결을 얇은 판화로 얹은 종이"
+        en: "two-ply hanji pressed with faint marble veining, printed like a woodblock"
+      edge:
+        ko: "재단면은 크림, 그림자는 umber 로만"
+        en: "cream cut edges, shadows in umber only"
+    colors:
+      page: "#f4ead6"
+      page_dark: "#e6d9bf"
+      ground_light: "#d9cfb8"
+      ground_dark: "#b3a58a"
+      subject: "#c8a04e"
+      subject_dark: "#8c6a26"
+      accent: "#2b3f74"
+      accent_alt: "#a24a32"
+      ink: "#241a10"
+      edge_light: "#fff6e2"
+      haze: "#cfc3a8"
+      leak: "#e0b978"
+      key_light: "#ffe0b0"
+    swatches:
+      - {name: {ko: "대리석 화이트", en: "marble white"}, hex: "#f4ead6"}
+      - {name: {ko: "올림푸스 골드", en: "Olympus gold"}, hex: "#c8a04e"}
+      - {name: {ko: "밤하늘 네이비", en: "night-sky navy"}, hex: "#2b3f74"}
+      - {name: {ko: "석회 바닥", en: "limestone ground"}, hex: "#d9cfb8"}
+      - {name: {ko: "도기 적갈", en: "terracotta red"}, hex: "#a24a32"}
+      - {name: {ko: "umber 잉크", en: "umber ink"}, hex: "#241a10"}
+    visual_words:
+      ko: "대리석 화이트 바탕에 올림푸스 골드, 밤은 밤하늘 네이비 한 겹으로만, 그림자는 umber"
+      en: "marble-white stock, Olympus gold pieces, night in one navy sheet, shadows in umber"
+    lights:
+      day: {key: "#ffdcb2", fill: "#f2dcc2", leak: "#c89454", haze: "#dcc9a4"}
+      golden: {key: "#ffc890", fill: "#b9bcd8", leak: "#9a6234", haze: "#e6c08a"}
+      dusk: {key: "#ffb38a", fill: "#6f63a8", leak: "#6a4a8a", haze: "#c98fa0"}
+      night: {key: "#c8d6ff", fill: "#7890d0", leak: "#26368a", haze: "#1b2a5c"}
+    bgm:
+      tone:
+        ko: "웅장한 하프와 벨이 낮게 울리고, 팀파니가 한 번씩 바닥을 밀어 준다"
+        en: "grand harp and bells ringing low, with timpani pushing the floor once per phrase"
+      instruments: [harp, tubular_bell, lyre, timpani, low_strings]
+      tempo_bpm: 72
+      key: "D minor"
+      dynamic:
+        ko: "훅은 약하게, 클라이맥스에서 한 번만 크게, 여운은 거의 사라질 만큼"
+        en: "soft at the hook, one swell at the climax, fading almost to nothing at the end"
+      texture:
+        ko: "신전 잔향이 긴 종이 방 울림"
+        en: "long temple reverb, like a room made of paper"
+    sfx:
+      - {name: {ko: "종이 펼쳐지는 소리", en: "paper unfolding"}, cue: hook}
+      - {name: {ko: "청동이 부딪히는 소리", en: "bronze strike"}, cue: climax}
+      - {name: {ko: "종이가 접히는 소리", en: "paper folding"}, cue: resolve}
+    scene_parts:
+      sky:
+        - {ko: "크림색 달", en: "cream moon", material: hanji, motion: drift}
+        - {ko: "밤하늘 네이비 판", en: "navy night sheet", material: tissue, motion: none}
+        - {ko: "금박 별점", en: "brass star specks", material: foil_brass, motion: twinkle}
+      far:
+        - {ko: "겹겹 종이 산등성이", en: "layered paper ridges", material: card, motion: none}
+        - {ko: "멀리 신전 실루엣", en: "distant temple silhouette", material: card, motion: none}
+        - {ko: "안개 띠", en: "haze band", material: tissue, motion: drift}
+      mid:
+        - {ko: "대리석 기둥", en: "marble column", material: card, motion: none}
+        - {ko: "신전 정면", en: "temple facade", material: card, motion: none}
+        - {ko: "청동 화로", en: "bronze brazier", material: foil_brass, motion: glow}
+      near:
+        - {ko: "올리브 가지", en: "olive branch", material: card, motion: sway}
+        - {ko: "깨진 도기 조각", en: "broken pottery shards", material: card, motion: none}
+        - {ko: "신의 망토 실루엣", en: "cloaked figure", material: card, motion: sway}
+      props:
+        - {ko: "금빛 번개", en: "golden lightning", material: foil_brass, motion: pop}
+        - {ko: "청동 방패", en: "bronze shield", material: foil_brass, motion: tilt}
+        - {ko: "월계관", en: "laurel crown", material: card, motion: reveal}
+        - {ko: "예언이 새겨진 석판", en: "prophecy tablet", material: card, motion: none}
+    motifs:
+      - {ko: "금빛 번개", en: "golden lightning"}
+      - {ko: "청동 방패", en: "bronze shield"}
+      - {ko: "올리브 관", en: "olive crown"}
+
+  # -------------------------------------------------------------------------
+  # 크툴루 · 심연: 심해 청록 + 안개 보라 + 고서 한지/양피지
+  # -------------------------------------------------------------------------
+  cthulhu_abyss:
+    template: cthulhu
+    label: {ko: "크툴루·심연", en: "Cthulhu Abyss"}
+    series: {ko: "크툴루 신화", en: "Cthulhu Mythos"}
+    description:
+      ko: "심해 청록과 안개 보라가 겹친 종이 심연. 고서 양피지의 누런 결이 화면을 눌러 앉힌다."
+      en: "A paper abyss of deep teal and mist violet, weighted by the yellowed grain of grimoire parchment."
+    keywords:
+      - 크툴루
+      - 러브크래프트
+      - 심해
+      - 심연
+      - 고서
+      - 네크로노미콘
+      - 인스머스
+      - 딥원
+      - 다곤
+      - 룬
+      - 점성
+      - 촉수
+      - 라이게
+      - 아캄
+      - cthulhu
+      - lovecraft
+      - abyss
+      - deep
+      - eldritch
+      - necronomicon
+      - innsmouth
+      - dagon
+      - rune
+      - tentacle
+      - arkham
+      - cosmic horror
+      - sunken
+    paper:
+      stock: "#e7dcc2"
+      texture:
+        ko: "오래된 고서 한지. 모서리는 갈색으로 눌리고, 양피지 섬유가 비스듬히 보인다"
+        en: "aged grimoire paper, browned at the edges, parchment fibres showing at a slant"
+      edge:
+        ko: "젖은 듯 살짝 들뜬 재단면, 그림자는 청록 잉크"
+        en: "cut edges slightly lifted as if damp, shadows in teal ink"
+    colors:
+      page: "#e7dcc2"
+      page_dark: "#d8caa9"
+      ground_light: "#9aada4"
+      ground_dark: "#6f8a83"
+      subject: "#2f6b6a"
+      subject_dark: "#1d4747"
+      accent: "#6b5a86"
+      accent_alt: "#b08a4f"
+      ink: "#141b20"
+      edge_light: "#f0e6cf"
+      haze: "#8fa6a6"
+      leak: "#3a5f74"
+      key_light: "#bcd6cf"
+    swatches:
+      - {name: {ko: "심해 청록", en: "deep-sea teal"}, hex: "#2f6b6a"}
+      - {name: {ko: "안개 보라", en: "mist violet"}, hex: "#6b5a86"}
+      - {name: {ko: "고서 양피지", en: "grimoire parchment"}, hex: "#e7dcc2"}
+      - {name: {ko: "놋쇠 포인트", en: "aged brass"}, hex: "#b08a4f"}
+      - {name: {ko: "청록 잉크", en: "teal ink"}, hex: "#141b20"}
+    visual_words:
+      ko: "고서 양피지 바탕에 심해 청록 조각, 안개 보라 한 겹, 놋쇠 포인트는 5% 이하"
+      en: "grimoire parchment ground, deep-sea teal pieces, one mist-violet veil, brass accents under 5%"
+    lights:
+      mist: {key: "#cfe0da", fill: "#8d9bb0", leak: "#4f6f74", haze: "#9fb3b0"}
+      dusk: {key: "#ffb38a", fill: "#6f63a8", leak: "#5a4380", haze: "#a98fa0"}
+      night: {key: "#c8d6ff", fill: "#7890d0", leak: "#26368a", haze: "#16233f"}
+      aquatic: {key: "#bcd6cf", fill: "#4f7f86", leak: "#2d5f6b", haze: "#5f8a8a"}
+    bgm:
+      tone:
+        ko: "저음 드론 위에 종이 갈리는 소리와 물소리, 아주 먼 합창이 겹친다"
+        en: "a low drone under paper crackle and water hum, with a choir very far away"
+      instruments: [sub_drone, bowed_metal, paper_crackle, water_hum, distant_choir]
+      tempo_bpm: 48
+      key: "A minor"
+      dynamic:
+        ko: "처음부터 끝까지 눌러 앉힌 채, 클라이맥스에서 드론만 반 음 올라간다"
+        en: "pressed down throughout; at the climax only the drone rises a semitone"
+      texture:
+        ko: "물속에서 듣는 종이 울림, 꼬리가 길게 젖는다"
+        en: "paper reverb heard underwater, tails soaking long"
+    sfx:
+      - {name: {ko: "젖은 종이가 붙는 소리", en: "wet paper peeling"}, cue: hook}
+      - {name: {ko: "낮은 심장 박동", en: "low heartbeat thud"}, cue: turn}
+      - {name: {ko: "드론이 한 번 부풀어 오르는 소리", en: "drone swell"}, cue: climax}
+    scene_parts:
+      sky:
+        - {ko: "물빛 커튼", en: "water-light curtain", material: tissue, motion: drift}
+        - {ko: "심해 청록 안개", en: "teal deep fog", material: tissue, motion: drift}
+        - {ko: "부유하는 입자", en: "drifting particles", material: foil_brass, motion: drift}
+      far:
+        - {ko: "가라앉은 도시 실루엣", en: "sunken city silhouette", material: card, motion: none}
+        - {ko: "거대한 그림자", en: "vast shadow", material: tissue, motion: swell}
+        - {ko: "해조 숲", en: "kelp forest", material: card, motion: sway}
+        - {ko: "룬이 새겨진 기둥", en: "rune pillar", material: card, motion: glow}
+      mid:
+        - {ko: "고서 더미", en: "grimoire stack", material: parchment, motion: none}
+        - {ko: "촛불 하나", en: "single candle", material: foil_brass, motion: flicker}
+        - {ko: "종이 촛대", en: "paper candlestick", material: card, motion: none}
+      near:
+        - {ko: "젖은 항해 일지", en: "wet ship log", material: parchment, motion: none}
+        - {ko: "종이 촉수", en: "paper tentacle", material: card, motion: curl}
+        - {ko: "깨진 등대 렌즈", en: "broken lighthouse lens", material: foil_brass, motion: none}
+      props:
+        - {ko: "종이로 접힌 눈", en: "folded paper eye", material: card, motion: open}
+        - {ko: "인장 반지", en: "signet ring", material: foil_brass, motion: none}
+        - {ko: "점성술 도해", en: "astrolabe chart", material: parchment, motion: rotate}
+        - {ko: "심해의 종", en: "bell of the deep", material: foil_brass, motion: sway}
+    motifs:
+      - {ko: "종이 촉수", en: "paper tentacles"}
+      - {ko: "접힌 눈", en: "the folded eye"}
+      - {ko: "룬이 새겨진 기둥", en: "rune-carved pillar"}
+
+  # -------------------------------------------------------------------------
+  # 한국 전래동화: 한지 + 먹색 + 단청 포인트
+  # -------------------------------------------------------------------------
+  korean_folktale:
+    template: folktale
+    label: {ko: "한국 전래동화", en: "Korean Folktale"}
+    series: {ko: "옛이야기", en: "Old Tales"}
+    description:
+      ko: "전래동화 한지에 먹으로 윤곽을 잡고, 단청 색을 아주 조금만 얹은 종이 그림책."
+      en: "A paper storybook on folktale hanji, outlined in ink, with only a touch of dancheong colour."
+    keywords:
+      - 전래
+      - 옛날
+      - 옛이야기
+      - 민담
+      - 도깨비
+      - 호랑이
+      - 구미호
+      - 해님달님
+      - 흥부
+      - 놀부
+      - 콩쥐
+      - 팥쥐
+      - 선녀
+      - 나무꾼
+      - 장승
+      - 서낭
+      - 처용
+      - 단군
+      - 바리데기
+      - 심청
+      - folktale
+      - dokkaebi
+      - tiger
+      - gumiho
+      - korean tale
+      - village
+      - sun and moon
+    paper:
+      stock: "#f3e7cd"
+      texture:
+        ko: "전래동화 한지. 닥 섬유가 성기게 보이고, 가장자리는 손으로 뜯은 듯하다"
+        en: "folktale hanji with mulberry fibres showing, edges torn by hand"
+      edge:
+        ko: "뜯은 재단면은 크림, 윤곽은 먹선"
+        en: "cream torn edges, outlines drawn in ink"
+    colors:
+      page: "#f3e7cd"
+      page_dark: "#e4d5b4"
+      ground_light: "#cfc0a0"
+      ground_dark: "#a89572"
+      subject: "#b24a3c"
+      subject_dark: "#7e2f27"
+      accent: "#2f5d8a"
+      accent_alt: "#4c7a4a"
+      ink: "#1e1a17"
+      edge_light: "#fbf0d8"
+      haze: "#b9ab8c"
+      leak: "#d9a45c"
+      key_light: "#ffe3b8"
+    swatches:
+      - {name: {ko: "전래 한지", en: "folktale hanji"}, hex: "#f3e7cd"}
+      - {name: {ko: "먹색", en: "ink black"}, hex: "#1e1a17"}
+      - {name: {ko: "단청 석간주", en: "dancheong red"}, hex: "#b24a3c"}
+      - {name: {ko: "단청 청", en: "dancheong blue"}, hex: "#2f5d8a"}
+      - {name: {ko: "단청 양록", en: "dancheong green"}, hex: "#4c7a4a"}
+    visual_words:
+      ko: "한지 바탕에 먹 윤곽, 단청 석간주·청·양록은 포인트로만 5% 이하, 바닥은 마당 흙색"
+      en: "hanji ground with ink outlines; dancheong red, blue and green only as 5% accents on a yard-earth ground"
+    lights:
+      day: {key: "#ffdcb2", fill: "#f2dcc2", leak: "#c89454", haze: "#dcc9a4"}
+      dusk: {key: "#ffb38a", fill: "#8f7fae", leak: "#8a5a3a", haze: "#cfae8a"}
+      night: {key: "#c8d6ff", fill: "#7890d0", leak: "#2a3a5c", haze: "#26364f"}
+      dawn: {key: "#ffd2b0", fill: "#b9c4d8", leak: "#c98a5a", haze: "#e6d0ae"}
+    bgm:
+      tone:
+        ko: "장구가 장단을 잡고 피리가 가락을 얹는다. 웃음과 한이 같이 들리는 국악 톤"
+        en: "janggu holds the rhythm and piri carries the melody: a folk tone holding laughter and grief together"
+      instruments: [janggu, piri, daegeum, gayageum, sori]
+      tempo_bpm: 88
+      key: "G"
+      dynamic:
+        ko: "훅은 장구 한 장단만, 클라이맥스에서 피리가 한 번 높이 솟는다"
+        en: "one janggu phrase at the hook; at the climax the piri rises once"
+      texture:
+        ko: "마당에서 울리는 장구, 잔향은 짧고 마른 편"
+        en: "janggu in an open yard: short, dry reverb"
+    sfx:
+      - {name: {ko: "장구 한 장단", en: "single janggu hit"}, cue: hook}
+      - {name: {ko: "종이 뜯는 소리", en: "paper tearing"}, cue: turn}
+      - {name: {ko: "북 한 번 울림", en: "single drum boom"}, cue: climax}
+    scene_parts:
+      sky:
+        - {ko: "보름달", en: "full moon", material: hanji, motion: drift}
+        - {ko: "먹 구름", en: "ink cloud", material: tissue, motion: drift}
+        - {ko: "별점", en: "star specks", material: foil_brass, motion: twinkle}
+      far:
+        - {ko: "겹겹 산등성이", en: "layered paper ridges", material: card, motion: none}
+        - {ko: "초가집 지붕선", en: "thatched roof line", material: card, motion: none}
+        - {ko: "안개 띠", en: "haze band", material: tissue, motion: drift}
+      mid:
+        - {ko: "장승 한 쌍", en: "pair of jangseung posts", material: card, motion: none}
+        - {ko: "마을 우물", en: "village well", material: card, motion: none}
+        - {ko: "감나무", en: "persimmon tree", material: card, motion: sway}
+      near:
+        - {ko: "짚신", en: "straw shoes", material: card, motion: none}
+        - {ko: "놋그릇", en: "brass bowl", material: foil_brass, motion: glow}
+        - {ko: "호랑이 그림자", en: "tiger shadow", material: card, motion: sway}
+      props:
+        - {ko: "장구", en: "janggu drum", material: card, motion: hit}
+        - {ko: "부채", en: "fan", material: card, motion: flutter}
+        - {ko: "단청 문", en: "dancheong gate", material: card, motion: reveal}
+        - {ko: "쌀가마", en: "rice sack", material: card, motion: none}
+    motifs:
+      - {ko: "단청 문", en: "the painted gate"}
+      - {ko: "보름달", en: "the full moon"}
+      - {ko: "놋그릇", en: "the brass bowl"}
