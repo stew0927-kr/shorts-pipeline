@@ -1,0 +1,9 @@
+# 런타임 의존성
+pyyaml>=6.0
+pillow>=10.0
+
+# 무료 다국어 TTS (Microsoft Edge 읽기 음성, API 키 없음)
+edge-tts>=6.1.12
+
+# 선택: ffmpeg 를 시스템에 설치하지 않을 때 번들 바이너리
+# imageio-ffmpeg>=0.5.1

@@ -1,0 +1,68 @@
+{
+  "slug": "myth-zeus-birth-of-athena",
+  "title": {
+    "ko": "제우스의 머리에서 태어난 여신",
+    "en": "The Goddess Born from Zeus's Head"
+  },
+  "default_lang": "ko",
+  "bgm": null,
+  "meta": {
+    "series": "그리스로마 신화",
+    "style": "2.5D papercraft diorama",
+    "aspect": "9:16",
+    "note": "파이프라인 스모크/프리뷰용 짧은 샘플. 나레이션은 ko/en 두 벌, 비주얼 프롬프트는 papercraft 장면 계약(shorts_scene.json)으로 전달된다."
+  },
+  "scenes": [
+    {
+      "id": "scene_01",
+      "heading": {
+        "ko": "예언",
+        "en": "The Prophecy"
+      },
+      "narration": {
+        "ko": "밤이 올림포스를 덮었다. 제우스는 잊으려 해도 잊을 수 없는 예언을 떠올린다. 메티스가 낳을 아이가, 언젠가 자신을 넘어선다는 말.",
+        "en": "Night fell over Olympus. Zeus could not forget the prophecy: the child of Metis would one day surpass him."
+      },
+      "visual": {
+        "ko": "층층이 겹친 종이 산등성이 위로 크림색 달이 뜬 2.5D 종이 디오라마. 테라코타 기둥의 신전 한 채, 그 앞에 검은 망토를 두른 제우스 실루엣. 팔레트는 양피지 바탕에 청동·테라코타, 밤은 umber 로만 어둡게.",
+        "en": "A 2.5D paper diorama: layered paper ridges, a cream moon, one terracotta temple with bronze columns, and a dark-cloaked Zeus silhouette in front. Parchment ground, terracotta and bronze subject, night darkened only with umber ink."
+      },
+      "mood": "night",
+      "duration_hint_s": 8.0
+    },
+    {
+      "id": "scene_02",
+      "heading": {
+        "ko": "삼킨 예언",
+        "en": "Swallowed Fate"
+      },
+      "narration": {
+        "ko": "그는 메티스를 통째로 삼켰다. 예언을 몸 안에 가두면 아무 일도 일어나지 않으리라 믿었다. 그러나 그의 머릿속에서, 무언가가 조용히 벼려지고 있었다.",
+        "en": "So he swallowed Metis whole, believing a prophecy kept inside could never come true. But inside his head, something was quietly being forged."
+      },
+      "visual": {
+        "ko": "거대한 종이 머리 단면 안쪽에 layered cut-paper 사슬과 청동 망치, 작은 불꽃. 바깥은 어둡고 안쪽만 따뜻한 빛. 종이를 접은 단면의 두께와 그림자가 보이게.",
+        "en": "A cross-section of a giant paper head: layered cut-paper chains, a bronze hammer, and a small warm flame glowing inside. Dark outside, warm light inside, with visible folded paper thickness and soft shadows."
+      },
+      "mood": "dusk",
+      "duration_hint_s": 8.0
+    },
+    {
+      "id": "scene_03",
+      "heading": {
+        "ko": "탄생",
+        "en": "Birth"
+      },
+      "narration": {
+        "ko": "헤파이토스의 청동 도끼가 하늘을 갈랐다. 갈라진 머리에서, 갑옷을 갖춘 아테나가 빛과 함께 걸어 나왔다. 지혜는 마침내, 아무도 예상하지 못한 곳에서 태어났다.",
+        "en": "Hephaestus's bronze axe split the sky. From the broken head, Athena stepped out in full armor, wrapped in light. Wisdom was born where no one had thought to look."
+      },
+      "visual": {
+        "ko": "종이로 만든 번개가 화면을 가르고, 갈라진 머리 조각 사이로 청동 투구를 쓴 아테나가 걸어 나온다. 크림 종이 배경에 금빛 조각이 흩날리고, 아래쪽은 플랫폼 캡션을 피해 비워 둔다.",
+        "en": "Paper lightning cuts the frame; Athena in a bronze helmet steps out between split paper shards. Gold paper flecks drift over cream stock, and the lower third stays clear of platform captions."
+      },
+      "mood": "dawn",
+      "duration_hint_s": 9.0
+    }
+  ]
+}

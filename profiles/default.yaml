@@ -1,0 +1,93 @@
+# 범용 기본 쇼츠 프로필
+# ------------------------------------------------------------------
+# 채널 컨셉과 무관하게 바로 돌아가는 최소 설정. 새 채널은 이 파일을 extends 해서
+# 다른 값만 덮어쓴다(예: profiles/myth_papercraft.yaml).
+name: default
+description: "범용 9:16 쇼츠 기본값 (종이 카드 테스트 컷, edge-tts 다국어)"
+default_lang: ko
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  crf: 20
+  preset: medium
+  pix_fmt: yuv420p
+  audio_bitrate: 192k
+  faststart: true
+
+audio:
+  narration_gain_db: 0
+  bgm_gain_db: -20
+  head_padding_s: 0.25      # 장면 시작 후 첫 발화까지
+  tail_padding_s: 0.50      # 발화가 끝난 뒤 여운
+  fade_out_s: 0.60
+  sample_rate: 48000
+  channels: 2
+  target_lufs: null         # 예: -16 으로 두면 loudnorm 한 번 적용
+  limiter: 0.95
+  ducking:
+    enabled: true
+    threshold: 0.04
+    ratio: 8
+    attack_ms: 25
+    release_ms: 350
+
+subtitles:
+  enabled: true
+  font_name: "Noto Sans KR"  # 시스템에 없으면 렌더러가 비슷한 폰트를 찾는다
+  font_size: 58
+  primary_colour: "#fff6e8"
+  secondary_colour: "#e8c97a"
+  outline_colour: "#2b1a0e"
+  back_colour: "#000000"
+  back_alpha: 102
+  outline: 3
+  shadow: 1.5
+  border_style: 1           # 1=외곽선, 3=반투명 박스
+  alignment: 2              # 아래 가운데
+  margin_v: 260             # 숏폼 하단 UI(캡션/버튼) 위로 올린다
+  margin_h: 90
+  max_chars_per_line: 18
+  max_lines: 2
+  uppercase: false
+  fade_ms: 120
+
+tts:
+  provider: edge_tts
+  rate: "+0%"
+  pitch: "+0Hz"
+  volume: "+0%"
+  voice_by_lang:
+    ko: ko-KR-SunHiNeural
+    en: en-US-AriaNeural
+    ja: ja-JP-NanamiNeural
+    zh: zh-CN-XiaoxiaoNeural
+
+renderer:
+  name: simple_card            # 아트 없이 Pillow 로 만드는 종이 질감 테스트 컷
+  options:
+    heading_size: 108
+    body_size: 40
+    show_narration: true
+    footer_text: ""
+
+output:
+  dir: output
+  work_dir: build
+  filename: "output_{lang}.mp4"
+
+palette:
+  page: "#efe3cb"
+  page_dark: "#e2d3b6"
+  ground_light: "#d9c9a8"
+  ground_dark: "#b9a684"
+  subject: "#8c6b45"
+  subject_dark: "#6b4f33"
+  accent: "#b4553c"
+  accent_alt: "#6d7f57"
+  ink: "#2b1a0e"
+  edge_light: "#fff5e2"
+  haze: "#c8b696"
+  leak: "#c98f52"
+  key_light: "#ffdcb2"

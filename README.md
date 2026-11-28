@@ -1,2 +1,359 @@
 # shorts-pipeline
-릴스/쇼츠 반자동 제작 파이프라인
+
+릴스/쇼츠를 **대본 JSON 한 장 + 프로필 YAML 한 장**으로 뽑는 파이썬 파이프라인입니다.
+나레이션(TTS) → 장면 길이 확정 → 9:16 비주얼 렌더 → 자막(.ass) → 나레이션+BGM 믹싱(ducking) → `output_{lang}.mp4`.
+
+첫 번째 채널 컨셉은 **신화 쇼츠 · 2.5D 종이인형 · 다국어(ko/en) 나레이션 + BGM + 자막**이고,
+`profiles/myth_papercraft.yaml` 이 그 프리셋입니다. 코드는 채널에 묶여 있지 않아서,
+다른 컨셉은 프로필 하나를 더 쓰고, 유료 TTS/이미지 엔진은 어댑터 하나를 더 쓰고,
+종이 디오라마는 [`xikhar/papercraft`](https://github.com/xikhar/papercraft) 프로젝트를 연결하면 됩니다.
+
+```
+StoryScript(JSON) ─┬─ profile(default | myth_papercraft | 내 프로필)
+                   └─ lang(ko, en, ja, ...)
+        │
+        ├─ TTSProvider   edge_tts(무료) · silent(오프라인) · [유료 엔진 자리]
+        ├─ VisualRenderer simple_card(Pillow) · papercraft(3D 종이) · [이미지 API 자리]
+        └─ FFmpegComposer 자막(.ass) + 나레이션 + BGM ducking → output_{lang}.mp4
+```
+
+---
+
+## 1. 빠른 시작
+
+```bash
+# 1) 파이썬 의존성 (3.10+)
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# 2) ffmpeg (합성에 필수)
+#    macOS:  brew install ffmpeg
+#    Ubuntu: sudo apt install ffmpeg
+#    Windows: winget install Gyan.FFmpeg
+#    또는 pip install imageio-ffmpeg  (시스템 설치 없이 번들 바이너리 사용)
+
+# 3) 네트워크/크레딧 없이 타임라인만 확인 (무음 추정)
+python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_papercraft --dry-run
+
+# 4) 실제 나레이션으로 한국어+영어 한 번에 빌드
+python -m src.cli build --script examples/myth_zeus_sample.json \
+    --profile myth_papercraft --lang ko --lang en
+```
+
+결과:
+
+```
+output/output_ko.mp4        # 1080x1920, H.264/AAC, 자막 burn-in
+output/output_en.mp4
+build/<slug>/<lang>/        # 중간 산출물(장면 클립, 나레이션 wav, mix.wav, subtitles_<lang>.ass)
+```
+
+> `myth_papercraft` 는 렌더러 이름이 `papercraft` 지만, papercraft 프로젝트가 아직 연결되지 않았으면
+> 자동으로 `simple_card` 로 떨어져 같은 팔레트의 종이 카드 테스트 컷을 만듭니다(경고로 알려 줍니다).
+> 연결 방법은 [5. 비주얼](#5-비주얼-렌더러) 참고.
+
+유용한 명령:
+
+```bash
+python -m src.cli profiles                                  # 프로필 목록
+python -m src.cli inspect  --script examples/myth_zeus_sample.json --profile myth_papercraft
+python -m src.cli voices   --provider edge_tts --lang ko     # 음성 목록
+python -m src.cli build ... --stills-only                    # 클립 없이 스틸만(빠른 프리뷰)
+python -m src.cli build ... --clean                          # 빌드 후 중간 산출물 삭제
+python -m src.cli build ... --json                           # 결과 JSON
+```
+
+---
+
+## 2. 폴더 구조
+
+```
+shorts-pipeline/
+├─ profiles/
+│  ├─ default.yaml            범용 9:16 기본값 (종이 카드 테스트 컷, edge-tts 다국어)
+│  └─ myth_papercraft.yaml    신화 2.5D 종이인형 프리셋 (default 상속)
+├─ src/
+│  ├─ models.py               공통 중간 규격: StoryScript, SceneSpec, LocalizedText,
+│  │                          NarrationTrack, SubtitleCue, SceneRender, BuildResult
+│  ├─ profile.py              프로필 로딩(extends 병합)·색 유틸(hex↔ASS)
+│  ├─ media.py                ffmpeg/ffprobe 탐색, 길이 측정, 스틸→켄번즈 클립
+│  ├─ pipeline.py             빌드 순서: TTS → 장면 길이 → 자막 큐 → 렌더 → 합성
+│  ├─ cli.py                  build / voices / inspect / profiles
+│  ├─ composer/
+│  │  └─ ffmpeg_composer.py   .ass 생성, 장면 정규화, 나레이션 패딩, BGM ducking, mux
+│  └─ providers/
+│     ├─ tts/
+│     │  ├─ base.py           TTSProvider 인터페이스 (synthesize 하나만 구현)
+│     │  ├─ edge_tts_provider.py   무료 다국어 음성 + 단어 타임스탬프
+│     │  └─ silent_provider.py     오프라인 무음(테스트/CI/드라이런)
+│     └─ renderer/
+│        ├─ base.py           VisualRenderer 인터페이스 + 스틸→클립 기본 구현
+│        ├─ simple_card_renderer.py  Pillow 종이 카드 테스트 컷
+│        └─ papercraft_adapter.py    xikhar/papercraft capture.py 연동 어댑터
+├─ examples/
+│  └─ myth_zeus_sample.json   ko/en 3장면 샘플 (제우스·아테나)
+├─ tests/
+│  └─ test_pipeline_smoke.py  임포트/모델/프로필/자막/렌더/합성 스모크
+├─ requirements.txt
+└─ requirements-dev.txt
+```
+
+---
+
+## 3. 대본(StoryScript) 규격
+
+```json
+{
+  "slug": "myth-zeus-birth-of-athena",
+  "title": { "ko": "제우스의 머리에서 태어난 여신", "en": "The Goddess Born from Zeus's Head" },
+  "default_lang": "ko",
+  "bgm": null,
+  "meta": { "series": "그리스로마 신화" },
+  "scenes": [
+    {
+      "id": "scene_01",
+      "heading": { "ko": "예언", "en": "The Prophecy" },
+      "narration": {
+        "ko": "밤이 올림포스를 덮었다. 제우스는 예언을 떠올린다.",
+        "en": "Night fell over Olympus. Zeus remembered the prophecy."
+      },
+      "visual": {
+        "ko": "겹친 종이 산등성이와 크림색 달, 테라코타 신전, 망토를 두른 제우스 실루엣.",
+        "en": "Layered paper ridges, a cream moon, a terracotta temple, a cloaked Zeus silhouette."
+      },
+      "mood": "night",
+      "duration_hint_s": 8.0
+    }
+  ]
+}
+```
+
+| 필드 | 필수 | 설명 |
+|---|---|---|
+| `slug` | – | 출력 파일·작업 폴더 이름. 없으면 제목에서 만든다 |
+| `title` | – | 문자열이면 기본 언어(ko)로 취급 |
+| `default_lang` | – | 기본 `ko`. 문장이 없는 언어는 이 언어로 떨어진다 |
+| `scenes[].id` | – | 없으면 `scene_01` … 자동 |
+| `scenes[].narration` | ✔ | 문자열 또는 `{언어: 문장}`. 이 길이가 장면 길이를 정한다 |
+| `scenes[].heading` | – | 카드/장면 제목 |
+| `scenes[].visual` | – | 렌더러 프롬프트(papercraft `shorts_scene.json` 으로 전달) |
+| `scenes[].asset` | – | 장면 이미지 경로(있으면 카드가 그림을 채운다) |
+| `scenes[].duration_hint_s` | – | 최소 길이. 나레이션이 짧아도 이만큼 유지 |
+| `scenes[].mood` | – | `dawn` / `day` / `dusk` / `night` (papercraft 조명 힌트) |
+| `bgm` | – | 문자열 또는 언어별 경로. CLI `--bgm` 이 우선 |
+
+**언어 코드**: `ko`, `en`, `ko-KR`, `en-US` 모두 허용하고 내부에서는 소문자·하이픈으로 정규화합니다.
+`ko-KR` 요청은 `ko` 문장으로, `ja` 요청은 기본 언어(ko) 문장으로 떨어집니다(경고 출력).
+
+**자막 타이밍**: TTS 가 단어 타임스탬프를 주면(edge-tts) 그 시간에 맞추고, 없으면 음성 길이를
+글자 수 비례로 나눕니다. 문장 → 줄(자막 폭) → 큐(최대 줄 수) 순으로 묶어서, 두 줄을 넘겨 잘리는 일이 없습니다.
+
+---
+
+## 4. 프로필
+
+```yaml
+name: myth_papercraft
+extends: default.yaml      # 부모를 깊은 병합(자식 우선)
+
+video:   { width: 1080, height: 1920, fps: 30, crf: 19, preset: medium }
+audio:   { bgm_gain_db: -19, head_padding_s: 0.30, tail_padding_s: 0.65,
+           ducking: { enabled: true, threshold: 0.05, ratio: 10 } }
+subtitles: { font_name: "Noto Serif KR", font_size: 54, margin_v: 250, max_chars_per_line: 18 }
+tts:     { provider: edge_tts, rate: "-4%", voice_by_lang: { ko: ko-KR-HyunsuMultilingualNeural } }
+renderer: { name: papercraft, options: { fallback: simple_card } }
+palette:   { page: "#f0e2c6", accent: "#a8452f", ink: "#241708", ... }
+output:  { dir: output, work_dir: build, filename: "output_{lang}.mp4" }
+```
+
+- **팔레트 역할**은 papercraft 의 `references/palettes.md` 규칙을 따릅니다:
+  `page`(바탕) · `ground_light/dark`(바닥) · `subject(-dark)`(주 피사체) · `accent`/`accent_alt`(강조 1~2) ·
+  `ink`(선/잉크, 순검정 금지) · `edge_light`(잘린 단면 하이라이트) · `haze` · `leak`(빛이 새는 색).
+  렌더러와 자막이 같은 팔레트를 쓰므로 채널 컨셉을 바꿀 때 YAML 한 곳만 고치면 됩니다.
+- **자막 안전 영역**: 세로 영상 하단 UI(캡션·버튼)를 피해 `margin_v` 를 크게(250~260) 둡니다.
+- `output.filename` 에는 `{lang}` 이 반드시 있어야 합니다(없으면 로딩 단계에서 오류).
+
+---
+
+## 5. 비주얼 렌더러
+
+### 5-1. `simple_card` (기본, 의존성 없음)
+
+Pillow 만으로 9:16 종이 질감 카드를 만듭니다. 종이 결(그레인·섬유·비네트), 겹친 종이 언덕,
+카드(잘린 단면 + 빛 받는 모서리 + 그림자), 제목/발췌/장면 인장, 진행 표시까지 그립니다.
+아트가 없어도 파이프라인 전체를 검증할 수 있고, **종이 프리셋의 색·타이포 방향을 싸게 미리 보는 용도**입니다.
+클립은 스틸을 살짝 밀어 넣는 켄번즈로 만들고, 스틸만 원하면 `--stills-only`.
+
+### 5-2. `papercraft` (2.5D 종이 디오라마)
+
+[`xikhar/papercraft`](https://github.com/xikhar/papercraft)(MIT) 는 three.js 로 "사진 찍은 종이 모형"을 만들고
+`scripts/capture.py` 로 9:16 클립/스틸을 뽑는 에이전트 스킬입니다. 이 파이프라인은 **배관만** 담당합니다.
+
+```bash
+npx skills add xikhar/papercraft
+export PAPERCRAFT_HOME=~/.agents/skills/papercraft     # capture.py 가 있는 스킬 폴더
+# papercraft 로 세계를 한 번 만들어 두고, 그 프로젝트 폴더를 프로필에 지정
+```
+
+```yaml
+renderer:
+  name: papercraft
+  options:
+    papercraft_home: null          # 또는 환경변수 PAPERCRAFT_HOME
+    project: worlds/olympus        # papercraft 프로젝트 폴더(템플릿 복사 원본)
+    size: reel                     # 1080x1920
+    shot_timeline: "scene:timeline={duration},{fps}"
+    shot_still: "still:time={still_time}"
+    fallback: simple_card          # 스킬/프로젝트가 없을 때 대신 그릴 렌더러
+    extra_args: []
+```
+
+동작 순서:
+
+1. 장면마다 작업 폴더로 프로젝트를 복사하고 `shorts_scene.json` 을 씁니다.
+2. `python <capture.py> <project> still:time=… scene:timeline=<길이>,<fps> --size reel` 실행.
+3. `frames/still.png`(또는 `scene.mp4`)를 수거해 `SceneRender` 로 돌려줍니다.
+4. 스킬·프로젝트·capture 실패 시 `fallback` 렌더러로 넘어가고, 경고를 결과에 남깁니다.
+
+**장면 계약(`shorts_scene.json`)** — papercraft 쪽 `scene.js` 가 읽는 값입니다.
+
+| 키 | 예 | 설명 |
+|---|---|---|
+| `schema` | `shorts-pipeline/scene@1` | 계약 버전 |
+| `scene_id`, `index`, `total` | `scene_01`, 0, 3 | 장면 위치 |
+| `lang` | `ko` | 이번 렌더 언어 |
+| `heading`, `narration`, `subtitle_text` | 문자열 | 화면/나레이션 텍스트 |
+| `prompt` | 종이 디오라마 지시문 | 세계·소품·조명 방향 |
+| `mood` | `night` | 조명 프리셋 힌트(`assets/lights.json`) |
+| `duration_s`, `fps`, `width`, `height` | 13.36, 30, 1080, 1920 | 길이/포맷 |
+| `palette` | `{page, ink, accent, ...}` | 프로필 팔레트 그대로 |
+| `asset` | `null` | 장면 이미지 경로(선택) |
+
+> 이 저장소는 papercraft 코드를 포함·재배포하지 않고, 설치된 사본을 **실행만** 합니다.
+> papercraft 는 MIT License 입니다. 자세한 출처는 [9. 출처](#9-출처와-라이선스).
+
+### 5-3. 유료 이미지 엔진으로 교체
+
+`src/providers/renderer/base.py` 의 `render_still(req) -> Path` 하나만 구현하면 됩니다.
+예: 이미지 API 로 장면 일러스트를 뽑아 `req.out_path(".png")` 에 저장 → 기본 `render_clip` 이 켄번즈로 영상화.
+레지스트리(`src/providers/renderer/__init__.py`)에 한 줄 추가하면 CLI `--renderer` 로 고를 수 있습니다.
+
+---
+
+## 6. TTS: 무료 → 유료 교체
+
+기본은 **`edge-tts`** (Microsoft Edge 읽기 음성, API 키 없음, `ko-KR`/`en-US`/`ja-JP`/`zh-CN` 등 다국어).
+장점은 무료·다국어·단어 타임스탬프이고, 단점은 비공식 경로라 호출 제한/차단 가능성이 있다는 점입니다.
+**상업 배포·대량 생성**에는 키 기반 정식 엔진으로 바꾸는 것을 권합니다.
+
+```python
+# src/providers/tts/my_paid_tts.py
+from .base import TTSProvider
+from ...models import NarrationTrack, WordTiming
+
+class MyPaidTTS(TTSProvider):
+    name = "my_paid"
+    audio_suffix = ".mp3"
+
+    def available(self):
+        return bool(os.environ.get("MY_TTS_KEY")), "MY_TTS_KEY 필요"
+
+    def synthesize(self, text, lang, out_path, *, voice=None, rate=None, pitch=None, volume=None):
+        audio_bytes, word_times = my_client.speak(text, voice=self.default_voice(lang))
+        path = self._prepare_path(out_path)
+        path.write_bytes(audio_bytes)
+        return NarrationTrack(lang=lang, duration_s=word_times[-1].end_s, audio_path=path,
+                              voice=voice or self.default_voice(lang), provider=self.name,
+                              words=[WordTiming(w, s, e) for w, s, e in word_times])
+```
+
+레지스트리(`src/providers/tts/__init__.py`)의 `PROVIDERS` 에 `"my_paid": MyPaidTTS` 한 줄을 추가하고,
+프로필에서 `tts.provider: my_paid` 로 바꾸면 끝입니다. 파이프라인·자막·합성 코드는 그대로입니다.
+
+| 엔진 | 특징 | 주의 |
+|---|---|---|
+| edge-tts (기본) | 무료, 다국어, 단어 타임스탬프 | 비공식, 레이트리밋 |
+| Azure Speech | 정식 키, SSML, 한국어 뉴럴 음성 다수 | 유료(백만 자 단위) |
+| Google Cloud TTS | WaveNet/Neural2, SSML | 유료, 타임스탬프 옵션 확인 |
+| ElevenLabs | 감정·톤 표현 | 유료, 언어별 음성 품질 편차 |
+
+무료 프리뷰·CI 는 `--tts silent` 로 네트워크 없이 돌립니다(무음 + 글자 수 추정 타임라인).
+
+---
+
+## 7. 오디오: 나레이션 + BGM ducking
+
+```
+장면별 나레이션 ─(head padding + apad, 장면 길이에 정확히 맞춤)─ concat ─ narration.wav
+BGM ─(loop/trim, bgm_gain_db)─ sidechaincompress(key=나레이션) ─┐
+나레이션 ─────────────────────────────────────────────────────┴─ amix → limiter → mix.wav
+```
+
+- 장면 길이 = `head_padding_s + 나레이션 + tail_padding_s` (최소 `duration_hint_s`).
+- `ducking.threshold` 를 낮출수록 말이 들어올 때 BGM 이 더 세게 물러납니다(기본 0.04~0.05, ratio 8~10).
+- `audio.target_lufs` 를 지정하면 `loudnorm` 한 번 적용(플랫폼별 음량 기준 맞출 때).
+- BGM 파일은 `--bgm track.mp3` 또는 대본의 `bgm` 필드로 지정합니다.
+
+---
+
+## 8. 검증과 테스트
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q                       # 또는 python -m unittest discover -s tests -v
+```
+
+스모크 테스트가 확인하는 것:
+
+- 모든 모듈 임포트, CLI 파서, provider/renderer 레지스트리
+- `StoryScript` 로드·검증(중복 id, 빈 narration, 언어 누락 경고)
+- 프로필 `extends` 병합, 팔레트 역할, 자막/믹싱 값
+- 자막 큐 분할(단어 타임스탬프 있음/없음), `.ass` 헤더·타임코드·스타일
+- `simple_card` 스틸 생성(Pillow 없으면 skip), papercraft 장면 계약 JSON
+- ffmpeg 가 있으면 **실제 mp4 합성까지**(무음 TTS, 360x640·12fps 로 축소해 몇 초 안에)
+
+렌더 결과를 눈으로 확인할 때:
+
+```bash
+FF=$(python -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())" 2>/dev/null || echo ffmpeg)
+$FF -ss 5 -i output/output_ko.mp4 -frames:v 1 /tmp/frame.png
+```
+
+---
+
+## 9. 문제 해결
+
+| 증상 | 원인 / 해결 |
+|---|---|
+| `ffmpeg 를 찾을 수 없습니다` | 시스템 설치 또는 `pip install imageio-ffmpeg` (자동 탐색) |
+| `ffmpeg -filters \| grep ass` 결과 없음 | libass 없는 빌드 → libass 포함 ffmpeg 설치 |
+| 한글이 네모(두부)로 보임 | CJK 폰트 필요. `Noto Sans KR`/`Noto Serif KR`/`NanumGothic` 설치, 없으면 `SHORTS_FONT_DIR=/path/to/fonts` |
+| 자막 폰트가 다르게 나옴 | `subtitles.font_file` 에 TTF 경로를 주면 `fontsdir` 로 함께 넘깁니다 |
+| `edge-tts 가 설치되어 있지 않습니다` | `pip install edge-tts` 또는 `--tts silent` 로 프리뷰 |
+| `papercraft capture.py 를 찾지 못했습니다` | `PAPERCRAFT_HOME` 지정, 또는 `fallback: simple_card` 유지 |
+| 합성이 `-9`(killed)로 죽음 | 1080x1920·`preset slow` 는 메모리를 많이 씁니다. `preset: medium/veryfast`, `crf` 조정 |
+| 자막이 플랫폼 UI에 가림 | `subtitles.margin_v` 를 키우기(세로 영상 하단 250~300) |
+
+---
+
+## 10. 로드맵 (이 뼈대 위에 얹을 것)
+
+- [ ] BGM 자동 선택(무드별 로컬 라이브러리, 라이선스 메타데이터 포함)
+- [ ] 장면 전환(크로스페이드/종이 넘김)과 씬별 카메라 무브 프리셋
+- [ ] 자동 아트 생성(이미지 API → `asset` 으로 주입, 실패 시 `simple_card` 폴백)
+- [ ] 스토리 생성(신화 DB → `StoryScript` JSON) + 팩트 체크 메모
+- [ ] 출력 검수(프레임 추출 → 안전 영역/자막 겹침 자동 점검)
+- [ ] 업로드 자동화(플랫폼별 메타데이터·썸네일·예약)
+
+---
+
+## 11. 출처와 라이선스
+
+- **xikhar/papercraft** — 2.5D 종이 디오라마 제작 스킬, MIT License.
+  이 저장소는 papercraft 의 코드·에셋을 포함하지 않고, 사용자가 설치한 사본의 `scripts/capture.py` 를
+  호출하는 어댑터(`src/providers/renderer/papercraft_adapter.py`)만 제공합니다.
+  팔레트 규칙(`references/palettes.md`)과 `capture.py` 옵션 체계를 참고했습니다.
+  <https://github.com/xikhar/papercraft>
+- **edge-tts** — Microsoft Edge 읽기 음성 비공식 파이썬 래퍼(무료). 상업적 사용 전 약관 확인 필요.
+- **ASS(Advanced SubStation Alpha)** — 자막 포맷. 렌더링은 ffmpeg 의 libass.
+- 이 저장소의 코드 라이선스는 저장소 소유자가 정합니다(아직 미지정).
