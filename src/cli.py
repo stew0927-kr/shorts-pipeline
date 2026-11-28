@@ -134,7 +134,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
 
     for result in results:
         print("")
-        print(f"■ {result.lang}  {result.duration_s:.1f}s  {len(result.scenes) or '드라이런'}장면")
+        count = f"{len(result.scenes)}장면" if result.scenes else "드라이런(장면 렌더 생략)"
+        print(f"■ {result.lang}  {result.duration_s:.1f}s  {count}")
         print(f"  출력: {result.output_path}")
         if result.subtitle_path:
             print(f"  자막: {result.subtitle_path}")

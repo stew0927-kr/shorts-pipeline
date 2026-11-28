@@ -267,8 +267,9 @@ def build_language(
     out_dir = Path(options.out_dir or profile.output_dir)
     audio_dir = work_dir / "narration"
     render_dir = work_dir / "scenes"
-    audio_dir.mkdir(parents=True, exist_ok=True)
-    render_dir.mkdir(parents=True, exist_ok=True)
+    if not options.dry_run:
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        render_dir.mkdir(parents=True, exist_ok=True)
 
     warnings = script.validate()
     ok, reason = tts.available()
@@ -285,12 +286,24 @@ def build_language(
         text = script.text_for(scene, lang)
         voice = options.voice_overrides.get(lang) or options.voice_overrides.get(lang_primary(lang))
         log(f"[{lang}] {index + 1}/{len(script.scenes)} 합성: {scene.id} ({len(text)}자)")
-        track = tts.synthesize(
-            text,
-            lang,
-            audio_dir / f"{index:02d}_{scene.id}{audio_suffix}",
-            voice=voice,
-        )
+        if options.dry_run and hasattr(tts, "speak_seconds"):
+            # 드라이런은 파일을 만들지 않고 발화 시간만 어림한다.
+            estimate = float(tts.speak_seconds(text, lang))
+            track = NarrationTrack(
+                lang=lang,
+                duration_s=estimate,
+                audio_path=None,
+                voice=voice or "",
+                provider=tts.name,
+                meta={"estimate": True},
+            )
+        else:
+            track = tts.synthesize(
+                text,
+                lang,
+                audio_dir / f"{index:02d}_{scene.id}{audio_suffix}",
+                voice=voice,
+            )
         narration_s = float(track.duration_s)
         duration = head + narration_s + tail
         if scene.duration_hint_s:
