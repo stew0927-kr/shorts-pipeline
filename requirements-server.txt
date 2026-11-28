@@ -1,0 +1,9 @@
+# 웹 UI / 관제실(control-room) 연동용 경량 API 서버 의존성
+# 파이프라인 본체 의존성은 별도 파일(requirements.txt)로 분리해 PR 충돌을 피한다.
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+httpx>=0.27
+
+# 테스트
+pytest>=8.0
