@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from ...profile import RendererConfig
 from .base import RendererError, RenderRequest, VisualRenderer
+from .clip_kenburns_provider import ClipKenburnsRenderer
 from .papercraft_adapter import PapercraftAdapter
 from .simple_card_renderer import SimpleCardRenderer
 
 RENDERERS: dict[str, type[VisualRenderer]] = {
     SimpleCardRenderer.name: SimpleCardRenderer,
     PapercraftAdapter.name: PapercraftAdapter,
+    ClipKenburnsRenderer.name: ClipKenburnsRenderer,
     # "image_api": ImageApiRenderer,   # 유료 이미지 생성 엔진을 붙일 자리
 }
 
@@ -23,6 +25,9 @@ ALIASES = {
     "pillow": SimpleCardRenderer.name,
     "papercraft_adapter": PapercraftAdapter.name,
     "paper": PapercraftAdapter.name,
+    "clip": ClipKenburnsRenderer.name,
+    "kenburns": ClipKenburnsRenderer.name,
+    "clip_kenburns_provider": ClipKenburnsRenderer.name,
 }
 
 
@@ -48,6 +53,7 @@ __all__ = [
     "VisualRenderer",
     "SimpleCardRenderer",
     "PapercraftAdapter",
+    "ClipKenburnsRenderer",
     "create_renderer",
     "renderer_names",
 ]

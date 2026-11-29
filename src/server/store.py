@@ -30,6 +30,7 @@ from .schema import (
     EPISODE_META_KEY,
     EPISODE_STATUS_LABELS,
     EPISODE_STEP_LABELS,
+    RENDER_LAYOUT_KEY,
     StoryValidationError,
     display_title,
     episode_meta,
@@ -39,10 +40,12 @@ from .schema import (
     normalize_episode_meta,
     normalize_episode_status,
     normalize_lang,
+    normalize_render_layout,
     normalize_story,
     project_id_from,
     resolve_text,
     story_languages,
+    story_render_layout,
 )
 
 log = logging.getLogger(__name__)
@@ -257,6 +260,36 @@ class ProjectStore:
         detail = self.update_project(project_id, {EPISODE_META_KEY: dict(patch or {})})
         return {"episode": detail["episode"], "project": detail}
 
+    # -- 렌더 배치(자막 위치·원어 자막 블러) --------------------------------
+    def get_render_layout(self, project_id: str) -> dict[str, Any] | None:
+        """저장된 렌더 배치(``meta.control_room.render``). 없으면 ``None``."""
+        with self._lock:
+            story = self._read_story(self.story_path(project_id))
+        return story_render_layout(story)
+
+    def save_render_layout(self, project_id: str, patch: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """렌더 배치를 저장한다(넘어온 필드만 저장값 위에 덮어쓴다).
+
+        렌더 요청에 실린 ``subtitle_y``/블러 토글이 다음 렌더에서도 쓰이도록
+        ``story.json`` 의 ``meta.control_room.render`` 에 남긴다(대본·씬·편 메타는 그대로).
+        """
+        if patch is not None and not isinstance(patch, Mapping):
+            raise StoryValidationError("렌더 배치 수정 본문은 객체여야 합니다.")
+        with self._lock:
+            story = self._read_story(self.story_path(project_id))
+            meta = dict(story.get("meta") or {})
+            control = dict(meta.get(META_NAMESPACE) or {})
+            layout = normalize_render_layout(patch, base=control.get(RENDER_LAYOUT_KEY), strict=True)
+            control[RENDER_LAYOUT_KEY] = layout
+            now = utc_now()
+            control.setdefault("created_at", now)
+            control["project_id"] = project_id
+            control["updated_at"] = now
+            meta[META_NAMESPACE] = control
+            story = normalize_story({**story, "meta": meta}, project_id=project_id)
+            self._write_story(project_id, story)
+            return layout
+
     # -- 사용 소재(중복 필터) ----------------------------------------------
     def get_used_assets(self, project_id: str) -> dict[str, Any]:
         """``used_assets.json`` 내용(없으면 빈 목록)."""
@@ -447,6 +480,7 @@ class ProjectStore:
                 "episode": episode_meta(story),
                 "scene_ids": [scene.get("id") for scene in story.get("scenes") or []],
                 "title_text": resolve_text(story.get("title"), detail["default_lang"], project_id),
+                "render_layout": story_render_layout(story),
             }
         )
         return detail

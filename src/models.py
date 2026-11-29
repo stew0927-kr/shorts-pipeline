@@ -13,6 +13,8 @@
     SceneSpec          StoryScript               -> pipeline, TTS 공급자, renderer, server
     StoryScript        대본 JSON / 플래너        -> pipeline, cli, server, mcp_bridge
     RenderRequest      pipeline                   -> VisualRenderer 구현체
+    SubtitleLayout     pipeline(프로필·저장값·override)  -> RenderRequest, Composer, UI
+    BlurBox            SubtitleLayout             -> 합성기(FFmpeg crop+boxblur/drawbox)
     WordTiming         TTS 공급자                 -> subtitles
     NarrationTrack     TTS 공급자                 -> pipeline, composer
     SubtitleCue        subtitles                  -> composer(.ass), BuildResult
@@ -469,12 +471,257 @@ class StoryScript:
         return path
 
 
+# ===========================================================================
+# 화면 배치 계약 — 프리뷰(3단계)와 실제 렌더(.ass/FFmpeg)가 같은 값을 쓴다
+# ===========================================================================
+#: 자막 세로 위치 기본값(0=맨 위, 1=맨 아래, 자막 블록의 **가운데** 기준).
+DEFAULT_SUBTITLE_Y = 0.82
+
+#: 원어 자막을 가리는 방식. ``blur``=해당 영역만 박스 블러, ``band``=반투명 가림 박스.
+BLUR_MODES: tuple[str, ...] = ("blur", "band")
+BLUR_MODE_DEFAULT = "blur"
+
+#: ``BlurBox`` 가 직접 소비하는 키(서버 ``schema`` 와 같은 목록이어야 한다).
+BLUR_BOX_FIELDS: tuple[str, ...] = ("x", "y", "width", "height", "mode", "strength")
+
+#: 블러를 켰는데 상자를 지정하지 않았을 때 쓰는 기본 영역(화면 아래쪽 원어 자막 띠).
+DEFAULT_BLUR_BOX: dict[str, Any] = {
+    "x": 0.0,
+    "y": 0.74,
+    "width": 1.0,
+    "height": 0.18,
+    "mode": BLUR_MODE_DEFAULT,
+    "strength": 24.0,
+}
+
+#: ``SubtitleLayout`` 이 직접 소비하는 키(서버 ``schema`` 와 같은 목록이어야 한다).
+RENDER_LAYOUT_FIELDS: tuple[str, ...] = ("subtitle_y", "blur_original_subtitles", "blur_box")
+
+#: 저장된 렌더 배치가 놓이는 자리(``story.json`` -> ``meta.control_room.render``).
+CONTROL_ROOM_NAMESPACE = "control_room"
+RENDER_LAYOUT_KEY = "render"
+
+
+def _clip_unit(value: Any, field_name: str, *, minimum: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ScriptError(f"{field_name} 는 숫자여야 합니다: {value!r}") from exc
+    if number != number or number in (float("inf"), float("-inf")):  # NaN/inf
+        raise ScriptError(f"{field_name} 는 유한한 숫자여야 합니다: {value!r}")
+    if not minimum <= number <= 1.0:
+        raise ScriptError(f"{field_name} 는 {minimum:g}~1.0 사이여야 합니다: {value!r}")
+    return number
+
+
+@dataclass(frozen=True)
+class BlurBox:
+    """원어 자막이 박힌 영역(화면 비율 0~1).
+
+    ``x``/``y`` 는 왼쪽·위 모서리, ``width``/``height`` 는 크기다. FFmpeg 필터는
+    :meth:`pixel_box` 로 픽셀 좌표를 받아 crop+boxblur(또는 drawbox)에 쓴다.
+    """
+
+    x: float = 0.0
+    y: float = DEFAULT_BLUR_BOX["y"]
+    width: float = 1.0
+    height: float = DEFAULT_BLUR_BOX["height"]
+    mode: str = BLUR_MODE_DEFAULT
+    strength: float = float(DEFAULT_BLUR_BOX["strength"])
+
+    def __post_init__(self) -> None:
+        x = _clip_unit(self.x, "blur_box.x")
+        y = _clip_unit(self.y, "blur_box.y")
+        width = _clip_unit(self.width, "blur_box.width")
+        height = _clip_unit(self.height, "blur_box.height")
+        if width <= 0 or height <= 0:
+            raise ScriptError("blur_box.width/height 는 0보다 커야 합니다.")
+        mode = str(self.mode or BLUR_MODE_DEFAULT).strip().lower()
+        if mode not in BLUR_MODES:
+            raise ScriptError(f"blur_box.mode 는 {', '.join(BLUR_MODES)} 중 하나여야 합니다: {self.mode!r}")
+        try:
+            strength = float(self.strength)
+        except (TypeError, ValueError) as exc:
+            raise ScriptError(f"blur_box.strength 는 숫자여야 합니다: {self.strength!r}") from exc
+        if strength <= 0:
+            raise ScriptError("blur_box.strength 는 0보다 커야 합니다.")
+        object.__setattr__(self, "x", x)
+        object.__setattr__(self, "y", y)
+        object.__setattr__(self, "width", width)
+        object.__setattr__(self, "height", height)
+        object.__setattr__(self, "mode", mode)
+        object.__setattr__(self, "strength", strength)
+
+    @classmethod
+    def coerce(cls, raw: Any = None, base: "BlurBox | None" = None) -> "BlurBox":
+        """dict/BlurBox -> BlurBox. ``base`` 가 있으면 넘어온 키만 덮어쓴다."""
+        if isinstance(raw, BlurBox) and base is None:
+            return raw
+        current = base or cls()
+        if raw is None:
+            return current
+        if isinstance(raw, BlurBox):
+            raw = raw.to_dict()
+        if not isinstance(raw, Mapping):
+            raise ScriptError(f"blur_box 는 객체여야 합니다: {raw!r}")
+        values = {
+            "x": raw.get("x", current.x),
+            "y": raw.get("y", current.y),
+            "width": raw.get("width", current.width),
+            "height": raw.get("height", current.height),
+            "mode": raw.get("mode", current.mode),
+            "strength": raw.get("strength", current.strength),
+        }
+        return cls(**values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "x": round(float(self.x), 4),
+            "y": round(float(self.y), 4),
+            "width": round(float(self.width), 4),
+            "height": round(float(self.height), 4),
+            "mode": self.mode,
+            "strength": round(float(self.strength), 3),
+        }
+
+    def pixel_box(self, width: int, height: int) -> tuple[int, int, int, int]:
+        """(x, y, w, h) 픽셀 상자. 짝수·프레임 안쪽으로 맞춘다(yuv420p crop 안전)."""
+        frame_w = max(2, int(width))
+        frame_h = max(2, int(height))
+        px = int(round(self.x * frame_w))
+        py = int(round(self.y * frame_h))
+        pw = int(round(self.width * frame_w))
+        ph = int(round(self.height * frame_h))
+        px = min(max(0, px), frame_w - 2)
+        py = min(max(0, py), frame_h - 2)
+        pw = min(max(2, pw), frame_w - px)
+        ph = min(max(2, ph), frame_h - py)
+        px -= px % 2
+        py -= py % 2
+        pw -= pw % 2
+        ph -= ph % 2
+        pw = max(2, min(pw, frame_w - px))
+        ph = max(2, min(ph, frame_h - py))
+        return px, py, pw, ph
+
+
+@dataclass(frozen=True)
+class SubtitleLayout:
+    """프리뷰에서 끌어 옮긴 자막 위치와 원어 자막 블러 설정(렌더 계약).
+
+    우선순위는 :meth:`resolve` 하나로 정한다:
+        요청 override > 프로젝트 저장값(``meta.control_room.render``) > 프로필 ``layout`` 기본값
+    필드 단위로 덮어쓰므로, 요청이 ``subtitle_y`` 만 보내도 블러 설정은 저장값이 유지된다.
+    """
+
+    subtitle_y: float = DEFAULT_SUBTITLE_Y
+    blur_original_subtitles: bool = False
+    blur_box: BlurBox | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "subtitle_y", _clip_unit(self.subtitle_y, "subtitle_y"))
+        object.__setattr__(self, "blur_original_subtitles", bool(self.blur_original_subtitles))
+        if self.blur_box is not None:
+            object.__setattr__(self, "blur_box", BlurBox.coerce(self.blur_box))
+
+    # -- 생성 ---------------------------------------------------------------
+    @classmethod
+    def coerce(cls, raw: Any = None, base: "SubtitleLayout | None" = None) -> "SubtitleLayout":
+        """dict/SubtitleLayout -> SubtitleLayout. ``base`` 가 있으면 넘어온 키만 덮어쓴다.
+
+        ``layout``/``render`` 처럼 여러 곳에서 모이는 가방이라 모르는 키는 조용히 무시한다
+        (``top_title_lines`` 같은 프리뷰 전용 값이 섞여 들어와도 렌더 계약을 막지 않게).
+        """
+        if isinstance(raw, SubtitleLayout) and base is None:
+            return raw
+        current = base or cls()
+        if raw is None:
+            return current
+        if isinstance(raw, SubtitleLayout):
+            raw = raw.to_dict()
+        if not isinstance(raw, Mapping):
+            raise ScriptError(f"layout 은 객체여야 합니다: {raw!r}")
+        subtitle_y = raw.get("subtitle_y", current.subtitle_y)
+        blur_original = raw.get("blur_original_subtitles", raw.get("blur_original_subtitle", current.blur_original_subtitles))
+        blur_box: BlurBox | None = current.blur_box
+        if "blur_box" in raw:
+            value = raw.get("blur_box")
+            if value not in (None, ""):
+                blur_box = BlurBox.coerce(value, base=current.blur_box)
+            # 빈 값(None)은 "지정하지 않음"과 같게 본다(아래 겹의 영역을 지우지 않는다).
+        return cls(
+            subtitle_y=subtitle_y,
+            blur_original_subtitles=blur_original,
+            blur_box=blur_box,
+        )
+
+    @classmethod
+    def resolve(
+        cls,
+        *,
+        profile: Any = None,
+        saved: Any = None,
+        override: Any = None,
+    ) -> "SubtitleLayout":
+        """프로필 기본값 -> 프로젝트 저장값 -> 요청 override 순으로 겹친다.
+
+        ``saved`` (``story.json`` 의 저장값)가 손으로 잘못 고쳐져 있으면 그 겹만 건너뛴다
+        (서버는 저장 전에 정규화하므로 보통은 일어나지 않고, 잘못된 메타 하나가 렌더를 막지 않게).
+        ``override`` 는 검증한다(API 입력이면 400 으로 돌려준다).
+        """
+        layout = cls.coerce(profile) if profile is not None else cls()
+        if saved is not None:
+            try:
+                layout = cls.coerce(saved, base=layout)
+            except ScriptError:
+                pass
+        if override is not None:
+            layout = cls.coerce(override, base=layout)
+        return layout
+
+    # -- 조회 ---------------------------------------------------------------
+    def effective_blur_box(self) -> BlurBox | None:
+        """블러가 켜져 있으면 실제로 쓸 상자(지정이 없으면 기본 영역)를 돌려준다."""
+        if not self.blur_original_subtitles:
+            return None
+        return self.blur_box or BlurBox()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "subtitle_y": round(float(self.subtitle_y), 4),
+            "blur_original_subtitles": bool(self.blur_original_subtitles),
+            "blur_box": self.blur_box.to_dict() if self.blur_box else None,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 저장된 렌더 배치(story.json -> meta.control_room.render)
+# ---------------------------------------------------------------------------
+def render_layout_from_meta(meta: Any) -> dict[str, Any] | None:
+    """``story.json`` 의 ``meta.control_room.render`` 를 꺼낸다(없으면 None).
+
+    ``EpisodeMeta`` 와 같은 자리(control_room)에 두어 대본 규격(:class:`StoryScript`)과
+    하위 호환이 유지된다. 값이 없는 예전 ``story.json`` 은 프로필 기본값으로 렌더한다.
+    """
+    if not isinstance(meta, Mapping):
+        return None
+    control = meta.get(CONTROL_ROOM_NAMESPACE)
+    if not isinstance(control, Mapping):
+        return None
+    raw = control.get(RENDER_LAYOUT_KEY)
+    return dict(raw) if isinstance(raw, Mapping) else None
+
+
 @dataclass
 class RenderRequest:
     """렌더러에게 넘기는 한 장면의 모든 재료(파이프라인 -> 렌더러 계약).
 
     ``VisualRenderer.render_still`` / ``render_clip`` 은 이 객체만 보고 그림을 만든다.
     프로필 값은 ``from_profile`` 에서 이미 풀어 담기므로, 렌더러는 프로필 구조를 몰라도 된다.
+
+    화면 배치(``subtitle_y`` / ``blur_original_subtitles`` / ``blur_box``)도 함께 담는다.
+    렌더러는 원어 자막이 박힌 소재를 다룰 때 :meth:`effective_blur_box` 를 참고할 수 있고,
+    자막 자체는 합성기(``FFmpegComposer``)가 같은 값으로 그린다.
     """
 
     scene: SceneSpec
@@ -491,6 +738,20 @@ class RenderRequest:
     subtitle_text: str = ""
     fallback_lang: str = "ko"
     options: dict[str, Any] = field(default_factory=dict)
+    subtitle_y: float = DEFAULT_SUBTITLE_Y
+    blur_original_subtitles: bool = False
+    blur_box: BlurBox | None = None
+
+    @property
+    def layout(self) -> SubtitleLayout:
+        return SubtitleLayout(
+            subtitle_y=self.subtitle_y,
+            blur_original_subtitles=self.blur_original_subtitles,
+            blur_box=self.blur_box,
+        )
+
+    def effective_blur_box(self) -> BlurBox | None:
+        return self.layout.effective_blur_box()
 
     @property
     def width(self) -> int:
@@ -522,8 +783,14 @@ class RenderRequest:
         total: int = 1,
         make_clip: bool = True,
         subtitle_text: str = "",
+        layout: "SubtitleLayout | None" = None,
     ) -> "RenderRequest":
-        """프로필에서 렌더러가 필요한 값만 펼쳐 담는다(렌더러는 프로필을 import 하지 않는다)."""
+        """프로필에서 렌더러가 필요한 값만 펼쳐 담는다(렌더러는 프로필을 import 하지 않는다).
+
+        ``layout`` 을 주면 화면 배치는 그 값(요청 override/저장값 반영)을 쓰고, 없으면
+        프로필의 ``layout`` 기본값을 쓴다.
+        """
+        resolved = layout or SubtitleLayout.coerce(getattr(profile.layout, "to_dict", lambda: {})())
         return cls(
             scene=scene,
             lang=lang,
@@ -539,6 +806,9 @@ class RenderRequest:
             subtitle_text=subtitle_text,
             fallback_lang=profile.default_lang,
             options=dict(profile.renderer.options),
+            subtitle_y=resolved.subtitle_y,
+            blur_original_subtitles=resolved.blur_original_subtitles,
+            blur_box=resolved.blur_box,
         )
 
 
@@ -599,6 +869,7 @@ class ComposeArtifacts:
     subtitle_path: Path | None = None
     narration_path: Path | None = None
     mix_path: Path | None = None
+    warnings: list[str] = field(default_factory=list)  #: 합성 중 사람이 알아야 할 사실(블러 미적용 등)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -606,6 +877,7 @@ class ComposeArtifacts:
             "subtitle_path": str(self.subtitle_path) if self.subtitle_path else None,
             "narration_path": str(self.narration_path) if self.narration_path else None,
             "mix_path": str(self.mix_path) if self.mix_path else None,
+            "warnings": list(self.warnings),
         }
 
 

@@ -13,6 +13,29 @@ papercraft 프로젝트 자체(세계, 소품, 조명, 카메라)는 이 파이�
 papercraft 스킬(SKILL.md, references/*)로 한 번 만들어 두고, 여기서는 장면별 프롬프트/팔레트만
 바꿔 끼운다. 아직 프로젝트가 없으면 ``fallback: simple_card`` 로 기본 렌더러에 위임한다.
 
+실행/실패/폴백 계약
+    * ``PAPERCRAFT_HOME``(또는 ``renderer.options.papercraft_home``) 이 없거나 그 안에
+      ``scripts/capture.py`` 가 없으면: ``available()`` 이 ``(False, 사유)`` 를 돌려주고,
+      ``fallback`` 렌더러가 있으면 그것으로 그린 뒤 ``SceneRender.requested_renderer`` 와
+      ``fallback_reason`` 을 채운다(파이프라인이 경고로 남긴다). ``fallback: none`` 이면
+      ``RendererError`` 로 실패한다(조용히 다른 그림을 만들지 않는다).
+    * capture 가 0이 아닌 코드로 끝나거나 산출물이 없으면 같은 폴백 계약을 타되
+      ``meta.papercraft_error`` 에 capture 의 마지막 출력을 남긴다.
+    * capture 는 성공했지만 클립만 있으면 그 프레임에서 스틸을 뽑는다(``_extract_still``).
+    * 상태를 사람이 먼저 보고 싶으면 :meth:`contract` 를 부른다(설치/프로젝트/폴백/움직임 요약).
+
+움직임 파라미터(카메라 패닝·레이어 흔들림)
+    capture 쪽 page 가 읽도록 ``shorts_scene.json`` 에 ``motion`` 을 함께 쓴다::
+
+        renderer:
+          options:
+            motion:
+              camera: {pan: left, orbit_deg: 6, push_in: 0.08}
+              layers: {wobble: 0.35, sway: 0.15, parallax: 1.0}
+              particles: true
+    이 파이프라인은 값을 해석하지 않고 그대로 전달한다(papercraft 의 세계·카메라가 주인).
+    값을 주지 않으면 프로필 기본 움직임(``DEFAULT_MOTION``)이 들어간다.
+
 출처: https://github.com/xikhar/papercraft (MIT License, Copyright (c) 2025 the papercraft authors)
 이 저장소는 papercraft 코드를 포함/재배포하지 않고, 설치된 사본을 실행만 한다.
 """
@@ -26,7 +49,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from ...media import MediaError
 from ...models import RenderRequest, SceneRender
@@ -34,6 +57,24 @@ from .base import RendererError, VisualRenderer
 from .simple_card_renderer import SimpleCardRenderer
 
 MANIFEST_NAME = "shorts_scene.json"
+
+#: 움직임 옵션을 주지 않았을 때 papercraft page 에 넘기는 기본값(카메라·종이 레이어).
+DEFAULT_MOTION: dict[str, Any] = {
+    "camera": {"pan": "right", "orbit_deg": 6.0, "push_in": 0.08},
+    "layers": {"wobble": 0.35, "sway": 0.15, "parallax": 1.0},
+    "particles": True,
+}
+
+
+def _merge_motion(base: Mapping[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
+    """움직임 옵션을 한 겹만 겹친다(카메라/레이어 하위 키 단위)."""
+    merged: dict[str, Any] = {key: (dict(value) if isinstance(value, Mapping) else value) for key, value in base.items()}
+    for key, value in patch.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = {**merged[key], **dict(value)}
+        else:
+            merged[key] = value
+    return merged
 
 
 class PapercraftAdapter(VisualRenderer):
@@ -51,7 +92,37 @@ class PapercraftAdapter(VisualRenderer):
         self.extra_args: list[str] = list(self.options.get("extra_args") or [])
         self.fallback_name = str(self.options.get("fallback", "simple_card") or "")
         self.keep_project = bool(self.options.get("keep_project", False))
+        raw_motion = self.options.get("motion")
+        self.motion = _merge_motion(DEFAULT_MOTION, dict(raw_motion) if isinstance(raw_motion, Mapping) else {})
         self._cache: dict[tuple[str, str], dict[str, Path]] = {}
+
+    # ---------------------------------------------------------------- 상태 요약
+    def contract(self) -> dict[str, Any]:
+        """지금 이 어댑터로 렌더할 수 있는지/무엇으로 폴백하는지를 한 번에 보여 준다."""
+        ok, reason = self.available()
+        capture = self._find_capture()
+        project = self._project_source()
+        return {
+            "renderer": self.name,
+            "available": ok,
+            "reason": reason,
+            "papercraft_home": str(self.home) if self.home else None,
+            "capture_script": str(capture) if capture else None,
+            "project": str(project) if project else None,
+            "fallback": self.fallback_name or None,
+            "motion": json.loads(json.dumps(self.motion)),
+            "size": self.size_arg,
+        }
+
+    def motion_payload(self, req: RenderRequest | None = None) -> dict[str, Any]:
+        """장면별 움직임 값(장면 순서에 따라 패닝 방향을 돌려 같은 움직임 반복을 피한다)."""
+        motion = json.loads(json.dumps(self.motion))
+        if req is None:
+            return motion
+        camera = motion.setdefault("camera", {})
+        if str(camera.get("pan", "right")).lower() in {"auto", "cycle"}:
+            camera["pan"] = ("right", "left", "up", "down")[max(0, int(req.index)) % 4]
+        return motion
 
     # ---------------------------------------------------------------- 설치 확인
     def _find_capture(self) -> Path | None:
@@ -140,6 +211,11 @@ class PapercraftAdapter(VisualRenderer):
             "palette": dict(req.palette),
             "script_title": req.script_title,
             "asset": req.scene.asset_for(req.lang, req.fallback_lang) or None,
+            "motion": self.motion_payload(req),
+            "layout": {
+                "subtitle_y": round(float(req.subtitle_y), 3),
+                "blur_original_subtitles": bool(req.blur_original_subtitles),
+            },
         }
         path = project_dir / MANIFEST_NAME
         path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

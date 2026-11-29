@@ -4,7 +4,10 @@
 
     class MyComposer(Composer):
         name = "my_composer"
-        def compose(self, renders, tracks, cues, out_path, *, bgm=None, title="") -> ComposeArtifacts: ...
+        def compose(self, renders, tracks, cues, out_path, *, bgm=None, title="", layout=None) -> ComposeArtifacts: ...
+
+``layout``(``models.SubtitleLayout``)은 자막 세로 위치와 원어 자막 블러 상자다. 합성기가
+그 값을 모르는 백엔드라도 받아 주기만 하면 된다(무시해도 빌드는 깨지지 않는다).
 
 기본 구현은 ``FFmpegComposer``(libass 자막 burn-in, BGM ducking) 하나뿐이다. 다른 백엔드
 (예: 외부 영상 합성 서비스)를 붙일 때는 이 인터페이스를 구현하고 레지스트리
@@ -18,7 +21,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
-from ..models import ComposeArtifacts, NarrationTrack, SceneRender, SubtitleCue
+from ..models import ComposeArtifacts, NarrationTrack, SceneRender, SubtitleCue, SubtitleLayout
 
 if TYPE_CHECKING:  # 타입 힌트만 필요하다(순환 import 방지).
     from ..profile import Profile
@@ -45,6 +48,7 @@ class Composer(ABC):
         *,
         bgm: str | Path | None = None,
         title: str = "",
+        layout: SubtitleLayout | None = None,
     ) -> ComposeArtifacts:
         """장면/나레이션/자막을 합쳐 최종 파일을 만들고 산출물 경로를 돌려준다."""
 

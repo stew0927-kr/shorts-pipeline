@@ -295,23 +295,29 @@ class RendererConfig:
 
 @dataclass
 class LayoutSpec:
-    """화면 배치 기본값(9:16 프리뷰·4단계 자동편집이 읽는다).
+    """화면 배치 기본값(9:16 프리뷰·4단계 자동편집·합성기가 함께 읽는다).
 
-    아직 합성기에는 연결되지 않은 "계획값"이다. 프로필별로 UI 미리보기가 이 값을 쓰고,
-    4단계에서 컷을 만들 때 같은 값을 쓴다(이동/드래그하는 값과 한 곳에서 나아가야 한다).
+    이 값은 ``models.SubtitleLayout`` 으로 풀려 렌더까지 전달된다(자막은 ``\\pos`` 로,
+    원어 자막 블러는 FFmpeg crop+boxblur/drawbox 로 실제 영상에 반영).
+    요청 override 와 프로젝트 저장값(``meta.control_room.render``)이 있으면 그것이 우선한다.
     """
 
     top_title_lines: int = 2  #: 상단 고정 제목 줄 수(0 이면 상단 제목 없음)
-    subtitle_y: float = 0.82  #: 자막 기본 세로 위치(0=맨 위, 1=맨 아래)
-    blur_original_subtitles: bool = False  #: 원어 자막이 박힌 소재에서 지울 영역 표시
+    subtitle_y: float = 0.82  #: 자막 기본 세로 위치(0=맨 위, 1=맨 아래, 블록 가운데 기준)
+    blur_original_subtitles: bool = False  #: 원어 자막이 박힌 소재에서 지울 영역 사용
+    blur_box: dict[str, Any] | None = None  #: 블러 영역(비율 0~1). 없으면 기본 영역
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> "LayoutSpec":
         raw = dict(raw or {})
+        box_raw = raw.get("blur_box")
+        if box_raw is not None and not isinstance(box_raw, Mapping):
+            raise ProfileError("layout.blur_box 는 객체여야 합니다(x/y/width/height/mode/strength).")
         layout = cls(
             top_title_lines=int(raw.get("top_title_lines", 2)),
             subtitle_y=float(raw.get("subtitle_y", 0.82)),
             blur_original_subtitles=bool(raw.get("blur_original_subtitles", False)),
+            blur_box=dict(box_raw) if isinstance(box_raw, Mapping) else None,
         )
         if not 0.0 <= layout.subtitle_y <= 1.0:
             raise ProfileError("layout.subtitle_y 는 0.0~1.0 사이여야 합니다(0=맨 위, 1=맨 아래).")
@@ -320,11 +326,14 @@ class LayoutSpec:
         return layout
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "top_title_lines": self.top_title_lines,
             "subtitle_y": round(float(self.subtitle_y), 3),
             "blur_original_subtitles": self.blur_original_subtitles,
         }
+        if self.blur_box:
+            data["blur_box"] = dict(self.blur_box)
+        return data
 
 
 @dataclass

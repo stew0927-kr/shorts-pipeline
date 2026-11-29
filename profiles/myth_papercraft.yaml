@@ -78,6 +78,18 @@ renderer:
     shot_timeline: "scene:timeline={duration},{fps}"
     shot_still: "still:time={still_time}"
     fallback: simple_card            # 아트/스킬이 아직 없을 때 쓰는 기본 종이 카드
+    # 카메라 패닝·종이 레이어 흔들림 — 그대로 shorts_scene.json 의 motion 으로 넘어간다.
+    #   camera.pan: auto 면 장면 순서대로 right/left/up/down 을 돌린다.
+    motion:
+      camera:
+        pan: auto
+        orbit_deg: 6
+        push_in: 0.08
+      layers:
+        wobble: 0.35
+        sway: 0.15
+        parallax: 1.0
+      particles: true
     fallback_options:
       heading_size: 104
       body_size: 40

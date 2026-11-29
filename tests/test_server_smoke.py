@@ -256,6 +256,8 @@ def test_bridge_tool_specs() -> None:
         "shorts_update_scene",
         "shorts_render_video",
         "shorts_get_status",
+        "shorts_hook_chips",
+        "shorts_tts_sync",
     ]
     for tool in bridge_tools.list_tools():
         assert tool["inputSchema"]["type"] == "object"
@@ -330,6 +332,14 @@ STUB_PIPELINE = {
         "        return cls()\n"
         "    def validate(self):\n"
         "        return []\n"
+        "\n\n"
+        "class SubtitleLayout:\n"
+        "    @classmethod\n"
+        "    def coerce(cls, raw):\n"
+        "        return cls()\n"
+        "\n\n"
+        "def render_layout_from_meta(meta):\n"
+        "    return None\n"
     ),
     "src/profile.py": "def load_profile(name):\n    return object()\n",
     "src/pipeline.py": (
@@ -347,6 +357,7 @@ STUB_PIPELINE = {
         "    bgm: Path | None = None\n"
         "    log: object = print\n"
         "    voice_overrides: dict = field(default_factory=dict)\n"
+        "    layout: object = None\n"
         "\n"
         "\n"
         "class _Result:\n"
@@ -468,7 +479,7 @@ def test_mcp_stdio_server(tmp_path: Path) -> None:
     assert [item["id"] for item in lines] == [1, 2, 3, 4]  # 알림에는 응답하지 않는다
 
     assert lines[0]["result"]["serverInfo"]["name"] == "shorts-pipeline-bridge"
-    assert len(lines[1]["result"]["tools"]) == 4
+    assert len(lines[1]["result"]["tools"]) == 6
     created = lines[2]["result"]
     assert created["isError"] is False
     payload = created["structuredContent"]

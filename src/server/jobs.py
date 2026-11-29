@@ -63,10 +63,13 @@ class RenderOptions:
     stills_only: bool = False
     bgm: str | None = None
     mode: str | None = None
+    layout: dict[str, Any] | None = None  #: 자막 위치·원어 자막 블러(요청 override, 저장된다)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any] | None) -> "RenderOptions":
+        from .schema import render_layout_patch_from
+
         payload = dict(payload or {})
         langs = payload.get("langs", payload.get("languages"))
         if isinstance(langs, str):
@@ -76,7 +79,20 @@ class RenderOptions:
         else:
             langs = None
         mode = payload.get("mode")
-        known = {"profile", "langs", "languages", "dry_run", "stills_only", "bgm", "mode"}
+        known = {
+            "profile",
+            "langs",
+            "languages",
+            "dry_run",
+            "stills_only",
+            "bgm",
+            "mode",
+            "layout",
+            "subtitle_y",
+            "blur_original_subtitles",
+            "blur_original_subtitle",
+            "blur_box",
+        }
         return cls(
             profile=str(payload.get("profile") or "default"),
             langs=langs,
@@ -84,6 +100,7 @@ class RenderOptions:
             stills_only=bool(payload.get("stills_only")),
             bgm=str(payload["bgm"]) if payload.get("bgm") else None,
             mode=str(mode).lower() if mode else None,
+            layout=render_layout_patch_from(payload),
             extra={key: value for key, value in payload.items() if key not in known},
         )
 
@@ -99,6 +116,8 @@ class RenderOptions:
             data["bgm"] = self.bgm
         if self.mode:
             data["mode"] = self.mode
+        if self.layout:
+            data["layout"] = dict(self.layout)
         if self.extra:
             data["extra"] = dict(self.extra)
         return data
@@ -188,6 +207,9 @@ class RenderRunner:
         """잡을 등록하고 즉시 상태를 돌려준다. 없는 프로젝트면 ``ProjectNotFound``."""
         self.store.get_story(project_id)  # 존재 확인(없으면 ProjectNotFound)
         options = RenderOptions.from_payload(payload)
+        if options.layout:
+            # 요청에 실린 자막 위치·블러를 프로젝트 저장값으로 남긴다(다음 렌더도 같은 자리).
+            self.store.save_render_layout(project_id, options.layout)
         resolved = self._resolve_mode(options.mode)
         job = self.registry.create(project_id, options.to_dict(), mode=resolved)
         thread = threading.Thread(
@@ -257,7 +279,7 @@ class RenderRunner:
             raise PipelineUnavailable(PIPELINE_MISSING_MESSAGE)
 
         _ensure_on_path(self.repo_root)
-        from src.models import StoryScript  # type: ignore[import-not-found]
+        from src.models import StoryScript, SubtitleLayout, render_layout_from_meta  # type: ignore[import-not-found]
         from src.pipeline import BuildOptions, build_language  # type: ignore[import-not-found]
         from src.profile import load_profile  # type: ignore[import-not-found]
 
@@ -265,6 +287,7 @@ class RenderRunner:
         script = StoryScript.from_json(story_path)
         profile = load_profile(options.profile)
         langs = options.langs or script.languages
+        saved_layout = render_layout_from_meta(getattr(script, "meta", None))
 
         project_dir = story_path.parent
         build_options = BuildOptions(
@@ -275,6 +298,7 @@ class RenderRunner:
             dry_run=options.dry_run,
             bgm=Path(options.bgm) if options.bgm else None,
             log=self._log_hook(job_id),
+            layout=SubtitleLayout.coerce(saved_layout) if saved_layout else None,
         )
 
         outputs: list[dict[str, Any]] = []

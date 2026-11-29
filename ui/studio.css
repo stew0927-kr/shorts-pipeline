@@ -1836,10 +1836,11 @@ code {
 .blur-box {
   position: absolute;
   z-index: 2;
-  left: 5%;
-  right: 5%;
-  top: calc(var(--sub-y, 46%) - 20%);
-  height: 11.5%;
+  left: var(--blur-x, 0%);
+  right: auto;
+  width: var(--blur-w, 100%);
+  top: var(--blur-y, 74%);
+  height: var(--blur-h, 18%);
   border-radius: 8px;
   border: 1px dashed rgba(255, 255, 255, 0.55);
   background: rgba(12, 10, 8, 0.34);

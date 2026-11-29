@@ -92,6 +92,63 @@ def ass_time(seconds: float) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 자막 세로 위치(subtitle_y 0~1 -> 실제 좌표)
+# ---------------------------------------------------------------------------
+def _clamp_unit(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def subtitle_center_y(subtitle_y: float, video_height: int) -> int:
+    """``subtitle_y``(0=맨 위, 1=맨 아래) -> 자막 블록 **가운데**의 y 픽셀.
+
+    프리뷰(``ui/studio.js``)가 ``top: subtitle_y; transform: translateY(-50%)`` 로 놓는 것과
+    같은 기준이다. 합성기는 이 값을 ``\\pos`` 의 y 로 써서 프리뷰와 렌더가 같은 자리에 오게 한다.
+    """
+    height = max(1, int(video_height))
+    return int(round(_clamp_unit(subtitle_y) * height))
+
+
+def subtitle_margin_v(
+    subtitle_y: float,
+    video_height: int,
+    *,
+    font_size: int = 58,
+    max_lines: int = 2,
+    line_spacing: float = 1.2,
+    alignment: int = 2,
+) -> int:
+    """``subtitle_y`` -> ASS ``MarginV``(프레임 가장자리에서 자막 블록까지의 거리).
+
+    ``\\pos`` 오버라이드를 쓸 수 없는 소비자(외부 편집기 등)를 위한 값이다. 정렬이 아래
+    기준(1/2/3)이면 아래에서, 위 기준(7/8/9)이면 위에서 잰다. ``\\pos`` 를 쓰는 기본
+    경로와 같은 자리에 오도록 블록 높이(줄 수 × 글자 크기 × 행간)의 절반을 보정한다.
+    """
+    height = max(1, int(video_height))
+    block = max(1.0, float(max(1, int(max_lines))) * float(font_size) * float(line_spacing))
+    center = _clamp_unit(subtitle_y) * height
+    if int(alignment) in (7, 8, 9):  # 위 기준
+        return int(max(0, min(height - 1, round(center - block / 2))))
+    return int(max(0, min(height - 1, round(height - center - block / 2))))
+
+
+def ass_position_tags(
+    video_width: int,
+    video_height: int,
+    subtitle_y: float,
+    *,
+    alignment: int = 5,
+) -> str:
+    """``\\an5\\pos(cx, cy)`` 오버라이드 태그. 자막 블록 가운데를 그 점에 맞춘다.
+
+    Dialogue 줄 앞에 붙이면 Style 의 MarginV 대신 이 좌표가 쓰인다(alignment 5 = 화면 가운데).
+    """
+    width = max(1, int(video_width))
+    cx = int(round(width / 2))
+    cy = subtitle_center_y(subtitle_y, video_height)
+    return f"{{\\an{int(alignment)}\\pos({cx},{cy})}}"
+
+
+# ---------------------------------------------------------------------------
 # 큐 나누기
 # ---------------------------------------------------------------------------
 def split_cues(
@@ -264,8 +321,11 @@ def _time_at(char_index: int, text: str, duration_s: float, spans: Sequence[tupl
 __all__ = [
     "MIN_CUE_S",
     "SENTENCE_END",
+    "ass_position_tags",
     "ass_time",
     "display_width",
     "split_cues",
+    "subtitle_center_y",
+    "subtitle_margin_v",
     "wrap_cue_text",
 ]

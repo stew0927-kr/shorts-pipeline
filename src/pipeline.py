@@ -25,7 +25,9 @@ from .models import (
     SceneSpec,
     StoryScript,
     SubtitleCue,
+    SubtitleLayout,
     lang_primary,
+    render_layout_from_meta,
 )
 from .profile import Profile
 from .providers.renderer import VisualRenderer, create_renderer
@@ -63,6 +65,7 @@ class BuildOptions:
     bgm: Path | None = None
     log: Callable[[str], None] = print
     voice_overrides: dict[str, str] = field(default_factory=dict)
+    layout: SubtitleLayout | None = None  #: 화면 배치 override(없으면 대본 저장값 > 프로필)
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +113,17 @@ def build_language(
     ok, reason = tts.available()
     if not ok:
         raise RuntimeError(f"TTS 공급자 '{tts.name}' 를 쓸 수 없습니다: {reason}")
+
+    # 화면 배치: 요청 override > 프로젝트 저장값(meta.control_room.render) > 프로필 layout
+    layout = SubtitleLayout.resolve(
+        profile=profile.layout.to_dict() if hasattr(profile.layout, "to_dict") else None,
+        saved=render_layout_from_meta(script.meta),
+        override=options.layout,
+    )
+    log(
+        f"[{lang}] 배치: 자막 y={layout.subtitle_y:.2f}"
+        + (" · 원어 블러" if layout.blur_original_subtitles else "")
+    )
 
     audio_suffix = getattr(tts, "audio_suffix", ".mp3")
     head = profile.audio.head_padding_s
@@ -196,6 +210,7 @@ def build_language(
             total=len(plans),
             make_clip=options.make_clips,
             subtitle_text=plan.text,
+            layout=layout,
         )
         for index, plan in enumerate(plans)
     ]
@@ -225,7 +240,9 @@ def build_language(
         out_path,
         bgm=bgm,
         title=script.title_for(lang),
+        layout=layout,
     )
+    warnings.extend(getattr(artifacts, "warnings", []) or [])
 
     result = BuildResult(
         script_slug=script.slug,

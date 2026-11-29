@@ -1,16 +1,19 @@
 """관제실·Hermes 에이전트가 호출하는 쇼츠 도구 명세와 핸들러.
 
-도구 4종
+도구 6종
     shorts_create_project  대본(씬 목록)으로 새 프로젝트 만들기
     shorts_update_scene    씬 하나의 나레이션/비주얼/설정 수정
     shorts_render_video    렌더 잡 등록 (즉시 job_id 반환)
     shorts_get_status      잡 진행률 또는 프로젝트 최신 상태 조회
+    shorts_hook_chips      첫 문장 후킹 후보 3개(톤별 규칙 + 직접 주입)
+    shorts_tts_sync        문장별 TTS 재합성 + 타임코드(부분 재생성)
 
 연결 방식 두 가지
     * ``SHORTS_API_BASE_URL`` 이 있으면 FastAPI 서버에 HTTP 로 붙는다(관제실이 이미 서버를 띄운 경우).
     * 없으면 같은 저장소(``projects/``)를 직접 읽고 쓴다(서버 없이 CLI/MCP 로 쓰는 경우).
 
 두 방식 모두 같은 ``src.server.store`` / ``src.server.jobs`` 를 쓰므로 결과 해석이 같다.
+마지막 두 도구(후킹 칩·문장 TTS)는 파이프라인 모듈을 함수 안에서만 불러온다(서버 단독 배치 보호).
 """
 
 from __future__ import annotations
@@ -120,6 +123,53 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "shorts_hook_chips",
+        "description": (
+            "3단계 첫 문장 후킹 후보를 만든다. 주제(topic)를 주면 그 주제로, 생략하면 프로젝트 제목으로 "
+            "톤별 규칙 문장 3개를 돌려준다. candidates 를 주면 그 문장을 먼저 쓰고 모자라면 규칙으로 채운다. "
+            "대본은 바꾸지 않는다(교체는 shorts_update_scene 으로)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "topic": {"type": "string", "description": "주제(생략 시 프로젝트 제목)"},
+                "tone": {"type": "string", "description": "후킹 톤(생략 시 프로필 planner_tone)"},
+                "profile": {"type": "string", "description": "톤을 고를 프로필(생략 시 프로젝트 프로필)"},
+                "lang": {"type": "string", "description": "문장 언어(ko/en)"},
+                "count": {"type": "integer", "default": 3},
+                "candidates": {
+                    "type": "array",
+                    "items": {"type": ["string", "object"]},
+                    "description": "사람/에이전트가 직접 고른 후보 문장",
+                },
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "shorts_tts_sync",
+        "description": (
+            "대본을 문장 단위로 TTS 합성해 시작/끝 타임코드를 돌려준다(바뀐 문장만 다시 합성). "
+            "inner=silent 면 키·네트워크 없이 길이만 어림한다. 대본은 바꾸지 않는다."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "lang": {"type": "string"},
+                "profile": {"type": "string"},
+                "inner": {"type": "string", "description": "실제 합성 엔진(silent=오프라인)"},
+                "speed": {"type": "number"},
+                "voice": {"type": "string"},
+                "force": {"type": "boolean", "default": False, "description": "캐시를 무시하고 다시 합성"},
+                "scene_durations": {"type": "object", "description": "{scene_id: 컷 길이(초)}"},
+                "sentences": {"type": "object", "description": "{scene_id: [문장, ...]} 직접 나눈 문장"},
+            },
+            "required": ["project_id"],
+        },
+    },
 ]
 
 TOOL_NAMES = [tool["name"] for tool in TOOLS]
@@ -216,6 +266,18 @@ class LocalBackend:
                 "message": _status_message(project, latest),
             }
         raise BridgeError("job_id 또는 project_id 중 하나가 필요합니다.")
+
+    def _shorts_hook_chips(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        return {"ok": True, "backend": self.kind, **_hook_chips(self.store, project_id, args)}
+
+    def _shorts_tts_sync(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        return {"ok": True, "backend": self.kind, **_tts_sync(self.store, project_id, args)}
 
 
 class HttpBackend:
@@ -319,6 +381,22 @@ class HttpBackend:
             }
         raise BridgeError("job_id 또는 project_id 중 하나가 필요합니다.")
 
+    def _shorts_hook_chips(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        body = {key: value for key, value in args.items() if key != "project_id"}
+        payload = self._request("POST", f"/api/projects/{project_id}/hook-chips", json=body)
+        return {"ok": True, "backend": self.kind, **payload}
+
+    def _shorts_tts_sync(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        body = {key: value for key, value in args.items() if key != "project_id"}
+        payload = self._request("POST", f"/api/projects/{project_id}/tts-sync", json=body)
+        return {"ok": True, "backend": self.kind, **payload}
+
 
 # ---------------------------------------------------------------------------
 # 공개 API
@@ -386,6 +464,64 @@ def _tool_result(payload: dict[str, Any], *, is_error: bool = False) -> dict[str
         "structuredContent": payload,
         "isError": is_error,
     }
+
+
+def _profile_tone(profile_ref: str) -> str | None:
+    """프로필의 ``planner_tone`` (프로필 패키지를 쓸 수 없으면 None)."""
+    if not profile_ref:
+        return None
+    try:
+        from src.profile import ProfileError, load_profile
+    except Exception:  # noqa: BLE001 - 톤은 힌트일 뿐
+        return None
+    try:
+        return load_profile(profile_ref).planner_tone
+    except (ProfileError, OSError):
+        return None
+
+
+def _hook_chips(store: ProjectStore, project_id: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """후킹 첫 문장 후보(서버 API 와 같은 규칙: 주제 생략 시 프로젝트 제목)."""
+    detail = store.get_project(project_id)
+    topic = str(args.get("topic") or "").strip() or str(detail.get("title_text") or project_id)
+    profile_ref = str(args.get("profile") or detail.get("profile") or "").strip()
+    tone = args.get("tone") or _profile_tone(profile_ref)
+    try:
+        from src.planner.hooks import build_hook_chips  # type: ignore[import-not-found]
+    except Exception as exc:  # noqa: BLE001 - 파이프라인 없는 배치
+        raise BridgeError(f"후킹 칩 모듈(src.planner.hooks)을 불러올 수 없습니다: {exc}") from exc
+    result = build_hook_chips(
+        topic,
+        tone=str(tone or "epic_story"),
+        profile=profile_ref,
+        count=args.get("count", 3),
+        lang=str(args.get("lang") or detail.get("default_lang") or "ko"),
+        candidates=args.get("candidates"),
+    )
+    return {"project_id": project_id, **result.to_dict()}
+
+
+def _tts_sync(store: ProjectStore, project_id: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """문장별 TTS 타임코드(대본은 바꾸지 않는다). 엔진을 못 쓰면 그 이유를 BridgeError 로."""
+    try:
+        from src.server.tts_sync import EngineUnavailable, PipelineFeatureUnavailable, sync_project
+    except Exception as exc:  # noqa: BLE001 - 서버 패키지는 항상 같이 있지만 방어
+        raise BridgeError(f"tts-sync 모듈을 불러올 수 없습니다: {exc}") from exc
+    try:
+        return sync_project(
+            store,
+            project_id,
+            lang=args.get("lang"),
+            profile=args.get("profile"),
+            inner=args.get("inner"),
+            speed=args.get("speed"),
+            voice=args.get("voice"),
+            force=bool(args.get("force")),
+            scene_durations=args.get("scene_durations"),
+            sentences=args.get("sentences"),
+        )
+    except (PipelineFeatureUnavailable, EngineUnavailable) as exc:
+        raise BridgeError(str(exc)) from exc
 
 
 def _render_message(job: Mapping[str, Any]) -> str:

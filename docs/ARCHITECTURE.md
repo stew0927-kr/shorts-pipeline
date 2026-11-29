@@ -5,8 +5,8 @@
 전체 데이터 흐름이 잡힙니다. 규격(대본 JSON, 계획서)의 필드 표는 `README.md` 와
 `src/planner/README.md` 에 있고, 이 문서는 "누가 무엇을 만들고 누가 소비하는가"에 집중합니다.
 
-- 마지막 갱신: 2026-11-29 (Phase 1: 편 상태 · 문장 캐시 TTS · 후킹 칩 · 멀티 프로필)
-- 테스트: `python -m pytest -q` → 152 passed (ffmpeg/Pillow 없으면 해당 테스트만 skip)
+- 마지막 갱신: 2026-11-29 (Phase 3: 자막 위치·원어 자막 블러 실렌더 · clip_kenburns 오프라인 모션 · MCP 도구 6종)
+- 테스트: `python -m pytest -q` → 182 passed (ffmpeg/Pillow 없으면 해당 테스트만 skip)
 
 ---
 
@@ -31,14 +31,18 @@ SceneSpec[] ──장면 텍스트──> TTSProvider.synthesize ──> Narrati
 subtitles.split_cues(text, narration_s, words) ───────> SubtitleCue[]  (전체 타임라인 기준)
       │
       ▼
-RenderRequest.from_profile(scene, lang, duration, out_dir, profile)
+SubtitleLayout.resolve(프로필 layout, 대분 meta.control_room.render, 요청 override)
+      │  subtitle_y(0~1) · blur_original_subtitles · blur_box(x/y/width/height/mode/strength)
+      ▼
+RenderRequest.from_profile(..., layout=layout)   ← 렌더러도 같은 배치를 본다
       │  VisualRenderer.render  (스틸 → 옵션으로 켄번즈 클립)
       ▼
 SceneRender[]  (still_path / clip_path, 폴백 시 requested_renderer+fallback_reason)
       │
       ▼
-Composer.compose(renders, tracks, cues, out_path, bgm, title)
-      │  FFmpegComposer: 장면 정규화 → concat → 자막(.ass burn-in) → 나레이션+BGM ducking → mux
+Composer.compose(renders, tracks, cues, out_path, bgm, title, layout=layout)
+      │  FFmpegComposer: 장면 정규화(+원어 자막 crop+boxblur/drawbox) → concat
+      │                  → 자막(.ass, \an5\pos + MarginV) → 나레이션+BGM ducking → mux
       ▼
 ComposeArtifacts(output_path, subtitle_path, narration_path, mix_path)
       │
@@ -142,7 +146,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/providers/renderer/__init__.py` | ④⑤ | 렌더러 레지스트리(`create_renderer`, `renderer_names`) |
 | `src/providers/renderer/base.py` | ④ | `VisualRenderer` 인터페이스 + 스틸→클립 기본 구현 |
 | `src/providers/renderer/simple_card_renderer.py` | ⑤ | Pillow 종이 카드 테스트 컷 |
-| `src/providers/renderer/papercraft_adapter.py` | ⑤ | xikhar/papercraft `capture.py` 연동, 폴백 사실 보고 |
+| `src/providers/renderer/clip_kenburns_provider.py` | ⑤ | 키 없이 FFmpeg 만으로 움직이는 컷: 정지 이미지 줌·패닝(zoompan), 찍힌 클립 자르기+9:16, 소재 없으면 카드 그림 위에 같은 움직임 |
+| `src/providers/renderer/papercraft_adapter.py` | ⑤ | xikhar/papercraft `capture.py` 연동, 카메라 패닝·레이어 흔들림(`motion`) 전달, 폴백/실패 계약과 `contract()` 상태 요약 |
 | `src/planner/__init__.py` | ④⑤ | 플래너 레지스트리(`create_planner`, `PLANNERS`) |
 | `src/planner/__main__.py` | ⑦ | `python -m src.planner "아이디어"` CLI |
 | `src/planner/contract.py` | ④ | 계획서 스키마 상수·오류·`PlannerProvider` 인터페이스 |
@@ -166,13 +171,14 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/mcp_bridge/__init__.py` | ⑦ | MCP 브릿지 공개 API |
 | `src/mcp_bridge/__main__.py` | ⑦ | stdio MCP 서버 진입점 |
 | `src/mcp_bridge/server.py` | ⑦ | MCP 프로토콜 처리(`initialize` / `tools.list` / `tools.call`) |
-| `src/mcp_bridge/tools.py` | ⑦ | 도구 4종 명세 + Local/Http 백엔드 |
+| `src/mcp_bridge/tools.py` | ⑦ | 도구 6종 명세(만들기·씬 수정·렌더·상태·후킹 칩·문장 TTS) + Local/Http 백엔드 |
 | `tests/test_pipeline_smoke.py` | — | 모델·프로필·자막·렌더·합성·CLI 스모크(ffmpeg 있으면 실제 mp4) |
 | `tests/test_planner_smoke.py` | — | 팔레트·비트·검증기·LLM 어댑터·플래너 CLI |
 | `tests/test_server_smoke.py` | — | API CRUD·잡 상태·MCP 브릿지·스텁 파이프라인 경로 |
 | `tests/test_cached_sentence_tts.py` | — | 문장 분리·캐시 키·부분 재생성·타임코드·배속·단일 합성 경로(오프라인) |
 | `tests/test_episode_api.py` | — | 편 상태 기본/수정/검증·목록 필터·하위 호환·사용 소재 등록/필터·tts-sync·후킹 칩·프로필 목록 |
 | `tests/test_hook_chips.py` | — | 톤별 템플릿(ko/en)·모르는 톤 폴백·주입 후보 정규화/중복·프로필↔톤 연결 |
+| `tests/test_phase3_offline_render.py` | — | 자막 좌표 변환·`.ass` \pos/MarginV·블러 필터 문자열·배치 우선순위·clip_kenburns 실제 mp4 모션(해상도/길이/프레임 차이)·블러가 실제 영상 띠 대비를 줄이는지·API 저장/400·MCP 후킹 칩/tts-sync |
 | `tests/test_architecture_boundaries.py` | — | 레이어 경계(계약 위치·구체 엔진 import·규칙 중복·서버 지연 import·문서 최신성) 가드 |
 
 `ui/` 는 파이썬 코드가 아니라 정적 파일이지만, 화면 하나가 API 한 묶음을 그대로 씁니다.
@@ -197,12 +203,14 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `LocalizedText` | 대본/계획서 JSON, 플래너 | 전 단계 | `{lang: 문장}`, `resolve(lang)` 폴백 규칙 |
 | `SceneSpec` | `StoryScript.from_dict` | pipeline, renderer, server | `id`, `narration`, `heading`, `visual`, `asset`, `duration_hint_s`, `mood`, `transition`, `extras` |
 | `StoryScript` | 대본 JSON / 플래너 plan | pipeline, cli, server, mcp | `slug`, `title`, `default_lang`, `scenes[]`, `bgm`, `meta` |
-| `RenderRequest` | `pipeline` (`from_profile`) | `VisualRenderer` 구현체 | `scene`, `lang`, `duration_s`, `size`, `fps`, `palette`, `options` |
+| `RenderRequest` | `pipeline` (`from_profile`) | `VisualRenderer` 구현체 | `scene`, `lang`, `duration_s`, `size`, `fps`, `palette`, `options`, `subtitle_y`, `blur_original_subtitles`, `blur_box` |
 | `WordTiming` | TTS 공급자 | `subtitles` | `word`, `start_s`, `end_s` |
 | `NarrationTrack` | TTS 공급자 | pipeline, composer | `duration_s`, `audio_path`, `words`, `voice`, `provider` |
 | `SubtitleCue` | `subtitles.split_cues` | composer(.ass), `BuildResult` | `start_s`, `end_s`, `text` |
+| `SubtitleLayout` | `pipeline`(`resolve`: 프로필 → 저장값 → override) | `RenderRequest`, `Composer`, UI | `subtitle_y`(0~1, 블록 가운데), `blur_original_subtitles`, `blur_box` |
+| `BlurBox` | 프로필 `layout.blur_box` / 저장값 / 기본 영역 | 합성기(FFmpeg) | `x`,`y`,`width`,`height`(화면 비율), `mode`(`blur`/`band`), `strength`(blur=반경 px, band=불투명도 %) |
 | `SceneRender` | `VisualRenderer.render` | composer, `BuildResult`, server | `still_path`, `clip_path`, `renderer`, `requested_renderer`, `fallback_reason`, `meta` |
-| `ComposeArtifacts` | `Composer.compose` | pipeline | `output_path`, `subtitle_path`, `narration_path`, `mix_path` |
+| `ComposeArtifacts` | `Composer.compose` | pipeline | `output_path`, `subtitle_path`, `narration_path`, `mix_path`, `warnings[]`(블러 미적용 등) |
 | `BuildResult` | `pipeline.build_language` | cli, server.jobs | `output_path`, `duration_s`, `scenes[]`, `cues[]`, `warnings[]`, `work_dir` |
 | `EpisodeMeta` | `server.store`(`meta.control_room.episode`) | server.app 목록/배너, tts-sync | `status`(`in_progress\|done\|blocked\|trash`), `step`(1~6), `blocked_reason`, `profile` |
 | `SceneText` | `server.tts_sync`(대본 + 선택 주입) | `cached_sentence` TTS | `scene_id`, `text`, `hint_duration_s`, `sentences[]`(직접 나눈 문장) |
@@ -224,6 +232,23 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 `fallback_reason`(사유)을 채웁니다. 파이프라인은 **이 두 필드만** 보고 경고를 남기므로,
 `meta` 안의 어댑터별 키(`papercraft_error` 등)에 오케스트레이션이 결합되지 않습니다.
 
+### 화면 배치 계약 (Phase 3에서 추가)
+
+프리뷰에서 끌어 옮긴 자막 위치와 원어 자막 블러는 **추측값이 아니라 렌더 입력**입니다.
+
+| 값 | 의미 | 어디에 저장되나 | 렌더에 어떻게 들어가나 |
+|---|---|---|---|
+| `subtitle_y` | 0(맨 위)~1(맨 아래). **자막 블록의 가운데** | `story.json` → `meta.control_room.render` | `.ass` 각 줄 `\an5\pos(cx, y*height)` + Style `MarginV` |
+| `blur_original_subtitles` | 원어 자막을 가릴지 | 같음 | 켜져 있고 소재가 영상이면 FFmpeg 필터 적용 |
+| `blur_box.x/y/width/height` | 화면 비율(0~1) 영역 | 프로필 `layout.blur_box` → 저장값 | 픽셀 crop 좌표(짝수·프레임 안으로 보정) |
+| `blur_box.mode` | `blur`(박스 블러) / `band`(반투명 가림) | 같음 | `crop+boxblur+overlay` / `drawbox` |
+| `blur_box.strength` | blur=반경(px), band=불투명도(%) | 같음 | 필터 인자 |
+
+우선순위는 `models.SubtitleLayout.resolve` 한곳에서 정합니다.
+**요청 override > 프로젝트 저장값 > 프로필 `layout` 기본값**(필드 단위로 겹침).
+렌더 요청이 값을 보내면 `ProjectStore.save_render_layout` 이 그것을 저장값으로 남기므로,
+다음 렌더는 같은 자리에서 시작합니다. 저장값이 손으로 잘못 고쳐져 있으면 그 겹만 건너뜁니다.
+
 ### 편 운영 API (Phase 1에서 추가)
 
 | 요청 | 본문 | 응답 | 메모 |
@@ -236,6 +261,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인 |
 | `POST /api/projects/{id}/hook-chips` | `{topic?, tone?, profile?, lang?, count?, candidates?}` | `HookChipResult.to_dict()` + `project_id` | `candidates` 가 있으면 그것을 앞에 쓰고 모자라면 규칙으로 채움 |
 | `GET /api/profiles` | — | `{profiles[], count, default, planner_tones[]}` | 프로필 YAML 만 읽음(키·네트워크 없음) |
+| `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?}` | `{job_id, status, poll_url}` (202) | 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
 
 공통 규칙: 이 엔드포인트들은 **대본/소재를 저장하는 것 외에 부수 효과가 없다**. `tts-sync` 와
 `hook-chips` 는 계산만 하고, 실패해도 `story.json` 은 바뀌지 않는다. 파이프라인 패키지가 없는
@@ -252,6 +278,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 문장 캐시를 다른 엔진에 쓵기 | 없음 — 프로필에 `tts.provider: cached_sentence` + `tts.inner: <엔진>` | 없음(이미 등록됨) | 캐시·타임코드 로직. 안쪽 엔진만 교체된다 |
 | 새 후킹 톤/언어 | `src/planner/hooks.py` 의 `TONES` 에 `"<tone>": {"ko": (...), "en": (...)}` 추가 | 없음 | 서버·UI. 프로필의 `planner_tone` 만 바꾸면 선택된다 |
 | 새 비주얼 렌더러(이미지 API 등) | `src/providers/renderer/my_renderer.py` (`render_still` 만 구현해도 동작) | `src/providers/renderer/__init__.py` 의 `RENDERERS` 에 한 줄 | TTS·자막·합성. `--renderer` 또는 프로필 `renderer.name` |
+| 키 없이 움직이는 컷 | 없음 — 이미 있는 `clip_kenburns` | 프로필 `renderer.name: clip_kenburns` | TTS·자막·합성. 움직임은 `renderer.options.motion/zoom/video_zoom` |
 | 새 합성기(외부 영상 서비스 등) | `src/composer/my_composer.py` (`Composer` 상속, `compose → ComposeArtifacts`) | `src/composer/__init__.py` 의 `COMPOSERS` 에 한 줄 | 렌더·TTS·자막. `build_language(..., composer=...)` 로 주입 |
 | 새 채널 컨셉(색·자막·음성) | `profiles/my_channel.yaml` (`extends: default.yaml`) | 없음(이름으로 로딩) | 코드 전체. `--profile my_channel` |
 | 새 팔레트(색 역할·조명·BGM·소품) | `presets/myth_palettes.yaml` 에 항목 추가 | 없음 | 코드 전체. 플래너가 이름/키워드로 자동 선택 |
@@ -282,6 +309,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 채널 컨셉(소재 방식·렌더러·톤·배속·배치) | `profiles/*.yaml` 최상위 | `sourcing_mode`, `visual_renderer`, `planner_tone`, `tts_default_speed`, `layout` |
 | 편 상태 기본값(상태·단계·기본 프로필) | `src/models.py` ↔ `src/server/schema.py` | `EPISODE_STATUS_DEFAULT`, `EPISODE_STEP_DEFAULT`, `DEFAULT_PROFILE` |
 | 후킹 문장 템플릿(톤별·언어별) | `src/planner/hooks.py` | `TONES`, `HOOK_TEXT_MAX_CHARS` |
+| 렌더 배치 기본값(자막 위치·블러 영역) | `profiles/*.yaml` 의 `layout` | `subtitle_y`, `blur_original_subtitles`, `blur_box` |
+| 렌더 배치 규칙(범위·기본 영역·필드 이름) | `src/models.py` ↔ `src/server/schema.py` | `DEFAULT_SUBTITLE_Y`, `DEFAULT_BLUR_BOX`, `RENDER_LAYOUT_FIELDS` |
 | 문장 캐시 위치 | `SHORTS_TTS_CACHE_DIR` 또는 `projects/{id}/tts_cache` | `index.json` + 오디오 조각 |
 | 이야기 톤(색 역할·조명·BGM·소품·모티프) | `presets/myth_palettes.yaml` | `palette: greek_olympus` |
 | 대본 문장·카메라 어휘·고유명사 | `src/planner/templates.py` | `TEMPLATES`, `CAMERA_MOVES`, `GLOSSARY` |
@@ -314,7 +343,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 
 ```bash
 pip install -r requirements-dev.txt      # pytest (+ requirements.txt)
-python -m pytest -q                      # 전체(152)
+python -m pytest -q                      # 전체(182)
 python -m pytest tests/test_architecture_boundaries.py -q   # 구조 가드만
 python -m unittest discover -s tests -v  # unittest 로도 동작
 ```
@@ -323,7 +352,7 @@ python -m unittest discover -s tests -v  # unittest 로도 동작
 |---|---|
 | `tests/test_pipeline_smoke.py` | 모델 파싱·검증, 프로필 extends, 자막 큐(단어 타임스탬프 유/무), `.ass`, `simple_card` 스틸, papercraft 장면 계약·폴백, CLI, (ffmpeg 있으면) 실제 mp4 합성 |
 | `tests/test_planner_smoke.py` | 팔레트 3종, 5~6컷 구조, ko/en 문장, camera/lighting/papercraft_elements, 결정성, 검증기, LLM 어댑터(주입 transport), 플래너 CLI |
-| `tests/test_server_smoke.py` | 프로젝트 CRUD, 씬 수정, 잡 상태 전이, MCP 도구 4종, 파이프라인 없는 스텁 환경 경로 |
+| `tests/test_server_smoke.py` | 프로젝트 CRUD, 씬 수정, 잡 상태 전이, MCP 도구 6종, 파이프라인 없는 스텁 환경 경로 |
 | `tests/test_cached_sentence_tts.py` | 문장 분리, 캐시 키(sha256), 부분 재생성(스텁으로 합성 횟수 확인), 장면 힌트 타임코드, 배속/음성별 캐시 분리, `synthesize` 단일 경로, 레지스트리 연결 |
 | `tests/test_episode_api.py` | 편 상태 기본/부분 수정/검증, 목록 필터, 예전 story.json 하위 호환, 사용 소재 등록/필터/중복, tts-sync 타임코드·부분 재생성·오프라인(`silent`)·오류(400/404/502), 후킹 칩, 프로필 목록 |
 | `tests/test_hook_chips.py` | 톤별 ko/en 템플릿, 결정성, 모르는 톤/언어 폴백 경고, 주입 후보 정규화·중복 제거·길이 제한, 프로필↔톤 연결 |
@@ -359,12 +388,16 @@ ffmpeg/Pillow 가 없는 환경에서는 실제 합성·스틸 테스트가 skip
 - 서버 렌더 잡은 프로세스 메모리에 있다(재시작하면 사라진다). 산출물은 `projects/{id}/` 에 남는다.
 - `POST /projects/{id}/tts-sync` 는 동기 호출이다. 문장이 많고 엔진이 느리면 응답이 길어지므로,
   실제 제작이 붙으면 렌더처럼 잡 큐(``jobs.py``)로 옮기는 편이 좋다.
-- `layout`(`top_title_lines`·`subtitle_y`·`blur_original_subtitles`)은 3단계 프리뷰(자막 위치 슬라이더·
-  원어 자막 블러 박스·상단 제목 줄 수)가 그대로 읽는다. 다만 **렌더 결과에는 아직 연결되지 않았다**
-  (실제 자막은 `subtitle.margin_v` 가 결정). 4단계에서 프로필 layout → RenderRequest 옵션으로 한 번에
-  모아야 값이 두 벌이 되지 않는다. 프리뷰에서 끌어 옮긴 자막 위치는 브라우저(localStorage)에만 남는다.
-- `profiles/*.yaml` 의 `visual_renderer` 는 "계획한 렌더러"이고, 해당 엔진이 없으면 실제 렌더는
-  `renderer.name` 으로 돈다(`product_promo`: `clip_kenburns` ↔ `simple_card`). 엔진 연결(Phase 3) 때
-  둘을 합쳐도 된다.
+- `layout` 은 Phase 3 부터 **프리뷰와 렌더가 같은 값**을 쓴다. 흐름은
+  `profiles/*.yaml layout` → (요청 override·저장값) → `models.SubtitleLayout` → `.ass` 의 `\an5\pos` +
+  `MarginV`, FFmpeg 의 원어 자막 crop+boxblur/drawbox. `top_title_lines` 는 아직 5단계 썸네일/프리뷰
+  전용이다(상단 제목은 렌더에 굽지 않는다).
+- `subtitle_y` 의 기준은 **자막 블록의 가운데**다(프리뷰가 `top: y; translateY(-50%)` 로 놓는 것과 같다).
+  `\pos` 를 쓸 수 없는 소비자를 위해 `subtitles.subtitle_margin_v` 가 같은 자리의 `MarginV` 를 계산한다.
+- 원어 자막 블러는 **소재가 영상 클립인 장면**(`SceneRender.meta.source_kind == "video"`)에만 적용된다.
+  카드/이미지로 그린 컷을 검게 가리지 않으려는 것이고, 강제로 모두 덮으려면 프로필
+  `renderer.options.blur_scope: all` 을 쓴다. 건너뛴 장면은 `BuildResult.warnings` 에 남는다.
+- `profiles/*.yaml` 의 `visual_renderer` 는 "계획한 렌더러", `renderer.name` 은 "실제 렌더러"다.
+  Phase 3 에서 `product_promo` 의 둘을 `clip_kenburns` 로 맞춰 두었다(엔진이 생겼다).
 - 프로필에는 `id` 와 `name` 이 둘 다 있다(기존 파일은 `name` 만, 새 파일은 `id`+`name`).
   선택 값은 `id` 이고 출력 이름은 `name` 이다. 파일 이름이 바뀌면 함께 맞춰야 한다.

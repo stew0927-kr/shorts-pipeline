@@ -19,9 +19,15 @@ from pathlib import Path
 from typing import Sequence
 
 from ..media import MediaError, escape_filter_path, has_ffmpeg, is_image, probe_duration, run_ffmpeg, silence_wav
-from ..models import ComposeArtifacts, NarrationTrack, SceneRender, SubtitleCue
+from ..models import BlurBox, ComposeArtifacts, NarrationTrack, SceneRender, SubtitleCue, SubtitleLayout
 from ..profile import Profile, hex_to_ass, hex_to_rgb
-from ..subtitles import ass_time, display_width, wrap_cue_text  # noqa: F401  (display_width 는 재수출)
+from ..subtitles import (
+    ass_position_tags,
+    ass_time,
+    display_width,
+    subtitle_margin_v,
+    wrap_cue_text,
+)  # noqa: F401  (display_width 는 재수출)
 from .base import Composer, ComposerError
 
 
@@ -45,15 +51,40 @@ class FFmpegComposer(Composer):
         self.last_ass: Path | None = None
         self.last_narration: Path | None = None
         self.last_mix: Path | None = None
+        self.last_layout: SubtitleLayout | None = None
         for folder in (self.video_dir, self.audio_dir, self.subs_dir):
             folder.mkdir(parents=True, exist_ok=True)
 
     # ---------------------------------------------------------------- 자막
-    def build_ass(self, cues: Sequence[SubtitleCue], out_path: str | Path, *, title: str = "") -> Path:
+    def build_ass(
+        self,
+        cues: Sequence[SubtitleCue],
+        out_path: str | Path,
+        *,
+        title: str = "",
+        layout: SubtitleLayout | None = None,
+    ) -> Path:
+        """자막 파일을 만든다.
+
+        ``layout`` 이 있으면 ``subtitle_y`` 를 실제 좌표로 바꿔 쓴다(프리뷰와 같은 자리).
+        Style 의 ``MarginV`` 도 같은 위치로 계산해 두고, 각 줄에는 ``\\an5\\pos`` 를 붙여
+        블록 가운데를 그 점에 맞춘다(외부 편집기가 오버라이드를 벗겨도 자리가 비슷하게 남는다).
+        """
         style = self.profile.subtitles
         width, height = self.profile.size
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        margin_v = style.margin_v
+        position_tags = ""
+        if layout is not None:
+            margin_v = subtitle_margin_v(
+                layout.subtitle_y,
+                height,
+                font_size=style.font_size,
+                max_lines=style.max_lines,
+                alignment=style.alignment,
+            )
+            position_tags = ass_position_tags(width, height, layout.subtitle_y)
 
         header = [
             "[Script Info]",
@@ -96,7 +127,7 @@ class FFmpegComposer(Composer):
                     str(style.alignment),
                     str(style.margin_h),
                     str(style.margin_h),
-                    str(style.margin_v),
+                    str(margin_v),
                     "1",
                 ]
             ),
@@ -114,6 +145,7 @@ class FFmpegComposer(Composer):
             body = r"\N".join(lines)
             if style.fade_ms > 0:
                 body = f"{{\\fad({style.fade_ms},{style.fade_ms})}}" + body
+            body = position_tags + body
             events.append(
                 f"Dialogue: 0,{ass_time(cue.start_s)},{ass_time(cue.end_s)},Default,,0,0,0,,{body}"
             )
@@ -130,9 +162,11 @@ class FFmpegComposer(Composer):
         *,
         bgm: str | Path | None = None,
         title: str = "",
+        layout: SubtitleLayout | None = None,
     ) -> ComposeArtifacts:
         """장면 클립/나레이션/자막을 합쳐 최종 mp4 를 만들고 산출물 경로를 돌려준다.
 
+        ``layout`` 은 자막 세로 위치(``subtitle_y``)와 원어 자막 블러를 실제 영상에 입힌다.
         ``last_ass`` / ``last_narration`` / ``last_mix`` 속성은 기존 호출부(및 디버깅)를 위해
         그대로 채워 둔다. 새 코드는 반환값 ``ComposeArtifacts`` 를 쓰면 된다.
         """
@@ -144,16 +178,31 @@ class FFmpegComposer(Composer):
             raise ComposeError("ffmpeg 를 찾을 수 없습니다. 설치 후 다시 실행하세요.")
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
+        layout = layout or SubtitleLayout()
+        self.last_layout = layout
+        warnings: list[str] = []
 
         durations = [max(0.2, float(render.duration_s)) for render in renders]
         total = sum(durations)
 
-        clips = [self._normalize_scene(render, index, durations[index]) for index, render in enumerate(renders)]
+        clips = [
+            self._normalize_scene(
+                render,
+                index,
+                durations[index],
+                blur_box=self._blur_box_for(render, layout, warnings),
+            )
+            for index, render in enumerate(renders)
+        ]
         concat_list = self._write_concat_list(clips)
 
         narration = self._build_narration(tracks, durations)
         mix = self._mix_audio(narration, Path(bgm) if bgm else None, total)
-        ass_path = self.build_ass(cues, self.subs_dir / f"subtitles_{renders[0].lang}.ass", title=title) if cues else None
+        ass_path = (
+            self.build_ass(cues, self.subs_dir / f"subtitles_{renders[0].lang}.ass", title=title, layout=layout)
+            if cues
+            else None
+        )
         self.last_ass = ass_path
         self.last_narration = narration
         self.last_mix = mix
@@ -164,10 +213,45 @@ class FFmpegComposer(Composer):
             subtitle_path=ass_path,
             narration_path=narration,
             mix_path=mix,
+            warnings=warnings,
         )
 
+    # ------------------------------------------------------------- 원어 자막 블러
+    def _blur_box_for(
+        self,
+        render: SceneRender,
+        layout: SubtitleLayout,
+        warnings: list[str],
+    ) -> BlurBox | None:
+        """이 장면에 적용할 블러 상자(없으면 None).
+
+        원어 자막은 실제 소재 클립에만 박혀 있으므로, 렌더러가 ``source_kind="video"`` 라고
+        밝힌 장면에만 적용한다(카드/이미지로 그린 컷을 검게 가리지 않게).
+        ``renderer.options.blur_scope=all`` 이면 모든 장면에 적용한다.
+        """
+        box = layout.effective_blur_box()
+        if box is None:
+            return None
+        scope = str(self.profile.renderer.options.get("blur_scope", "source_video") or "source_video").lower()
+        kind = str((render.meta or {}).get("source_kind", "") or "").lower()
+        has_original = bool((render.meta or {}).get("has_original_subtitles")) or kind == "video"
+        if scope in {"all", "always", "everything"} or has_original:
+            return box
+        warnings.append(
+            f"{render.scene_id}: 원어 자막 블러를 건너뛰었습니다(소재가 영상 클립이 아닙니다: layout.blur_original_subtitles)."
+        )
+        return None
+
+
     # ------------------------------------------------------------- 장면 클립
-    def _normalize_scene(self, render: SceneRender, index: int, duration_s: float) -> Path:
+    def _normalize_scene(
+        self,
+        render: SceneRender,
+        index: int,
+        duration_s: float,
+        *,
+        blur_box: BlurBox | None = None,
+    ) -> Path:
         width, height = self.profile.size
         fps = self.profile.video.fps
         src = render.video_source
@@ -186,13 +270,22 @@ class FFmpegComposer(Composer):
         if is_image(src):
             input_args += ["-loop", "1", "-framerate", str(fps)]
         input_args += ["-i", str(src)]
+
+        graph: str | None = None
+        if blur_box is not None and blur_box.mode == "band":
+            filters.append(band_region_filter(blur_box, width, height))
+        elif blur_box is not None:
+            graph = boxblur_region_graph(filters, blur_box, width, height)
+
+        video_args = (
+            ["-filter_complex", graph, "-map", "[v]"] if graph else ["-vf", ",".join(filters)]
+        )
         run_ffmpeg(
             [
                 *input_args,
                 "-t",
                 f"{duration_s:.3f}",
-                "-vf",
-                ",".join(filters),
+                *video_args,
                 "-r",
                 str(fps),
                 "-an",
@@ -420,6 +513,37 @@ class FFmpegComposer(Composer):
 
 def _ass_text(text: str) -> str:
     return (text or "").replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", r"\N")
+
+
+def boxblur_region_graph(
+    base_filters: Sequence[str],
+    box: BlurBox,
+    width: int,
+    height: int,
+) -> str:
+    """원어 자막 영역만 뽁아서 흐리는 ``-filter_complex`` 그래프(순수 함수).
+
+    ``base_filters`` 로 9:16 정규화를 끝낸 프레임을 둘로 나눠, 영역만 crop+boxblur 한 뒤
+    같은 자리에 overlay 한다. 출력 라벨은 ``[v]`` (`-map [v]`).
+    """
+    px, py, pw, ph = box.pixel_box(width, height)
+    radius = max(2, int(round(box.strength)))
+    base = ",".join([*base_filters, "split=2[base][region]"])
+    return (
+        f"[0:v]{base};"
+        f"[region]crop={pw}:{ph}:{px}:{py},boxblur={radius}:2:{max(1, radius // 2)}:2[blurred];"
+        f"[base][blurred]overlay={px}:{py}:format=auto,format=yuv420p[v]"
+    )
+
+
+def band_region_filter(box: BlurBox, width: int, height: int) -> str:
+    """반툼명 가림 박스(``mode: band``)를 그리는 ``drawbox`` 필터(순수 함수).
+
+    ``strength`` 는 블러 모드의 반경(px)과 달리 이 모드에서는 불툼명도(백분율)로 읽는다.
+    """
+    px, py, pw, ph = box.pixel_box(width, height)
+    opacity = min(0.95, max(0.05, float(box.strength) / 100.0))
+    return f"drawbox=x={px}:y={py}:w={pw}:h={ph}:color=black@{opacity:.2f}:t=fill"
 
 
 def _concat_path(path: Path) -> str:
