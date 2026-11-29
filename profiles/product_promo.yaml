@@ -1,0 +1,107 @@
+# 상품 · 판촉/리뷰 프리셋
+# ------------------------------------------------------------------
+# 두 번째 채널 컨셉: 이미 찍힌 상품 영상/사진(media basket)을 골라 자르고,
+# 원어 자막을 블러 처리한 뒤 줌·패닝 모션과 짧은 후킹 문장으로 판매를 만든다.
+#
+# default.yaml 을 상속하고 "상품·판촉"에 해당하는 값만 덮어쓴다.
+# 신화 프로필(profiles/myth_papercraft.yaml)과 같은 엔진·같은 UI 를 쓰되 아래가 자동 전환된다:
+#   sourcing_mode  소재를 고르는 방식   palette_prompt(생성) | media_basket(모아 둔 소재)
+#   visual_renderer 4단계에서 쓸 렌더러  clip_kenburns | papercraft | video_api
+#   planner_tone   대본/후킹 톤         hooking_promo | epic_story | informative
+#   tts_default_speed  나레이션 기본 배속(숫자, 1.0=원속)
+#   layout         상단 제목 줄 수, 자막 세로 위치, 원어 자막 블러
+#
+# 주의: visual_renderer 는 "이 프로필이 계획한 렌더러"다. clip_kenburns 엔진 연결은
+# 다음 단계(움직이는 비주얼 PR)이고, 그 전까지 실제 렌더는 renderer.name(simple_card)으로
+# 안전하게 떨어진다(렌더 잡이 프로필 때문에 실패하지 않게).
+id: product_promo
+name: product_promo
+extends: default.yaml
+label: "상품 · 판촉/리뷰"
+description: "상품 영상 클립 + 줌·패닝 모션 + 원어 자막 블러 + 짧은 후킹 문장 · 9:16"
+default_lang: ko
+sourcing_mode: media_basket
+visual_renderer: clip_kenburns
+planner_tone: hooking_promo
+tts_default_speed: 1.15
+
+layout:
+  top_title_lines: 2          # 상단 고정 2줄 제목(상품명 · 핵심 문구)
+  subtitle_y: 0.46            # 자막을 화면 가운데 아래로 올린다(하단 UI 회피)
+  blur_original_subtitles: true  # 소재에 박힌 원어 자막을 지울 영역 표시
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  crf: 22          # 판촉 영상은 용량·업로드 속도를 우선
+  preset: fast
+
+audio:
+  narration_gain_db: 0
+  bgm_gain_db: -22
+  head_padding_s: 0.15   # 숏폼은 첫 문장이 빨리 나와야 한다
+  tail_padding_s: 0.35
+  fade_out_s: 0.3
+  ducking:
+    enabled: true
+    threshold: 0.06
+    ratio: 12
+    attack_ms: 15
+    release_ms: 250
+
+subtitles:
+  font_name: "Noto Sans KR"
+  font_size: 62
+  bold: true
+  primary_colour: "#ffffff"
+  secondary_colour: "#ffd84d"
+  outline_colour: "#111111"
+  back_colour: "#000000"
+  back_alpha: 70
+  outline: 3
+  shadow: 2
+  alignment: 2
+  margin_v: 380          # layout.subtitle_y(0.46)와 같은 자리를 가리킨다
+  margin_h: 80
+  max_chars_per_line: 14
+  max_lines: 2
+  fade_ms: 90
+
+tts:
+  provider: edge_tts
+  speed: 1.15            # tts_default_speed 와 같은 값(캐시 키에 포함된다)
+  rate: "+15%"
+  pitch: "+0Hz"
+  voice_by_lang:
+    ko: ko-KR-SunHiNeural
+    en: en-US-AriaNeural
+
+renderer:
+  name: simple_card      # 아직 clip_kenburns 엔진이 없을 때의 실제 렌더러
+  options:
+    heading_size: 96
+    body_size: 44
+    show_narration: true
+    footer_text: ""
+
+output:
+  dir: output
+  work_dir: build
+  filename: "output_{lang}.mp4"
+
+# 상품·판촉 팔레트: 밝은 중성 바탕 + 선명한 포인트(과장된 신화 팔레트와 구분)
+palette:
+  page: "#f7f4ee"          # 스튜디오 화이트
+  page_dark: "#e8e3d9"
+  ground_light: "#dcd6cb"
+  ground_dark: "#b7b0a3"
+  subject: "#2f3b52"       # 제품 그림자(네이비)
+  subject_dark: "#1d2536"
+  accent: "#e8503a"        # 가격·CTA 레드
+  accent_alt: "#1f9d75"    # 신뢰 그린
+  ink: "#111111"
+  edge_light: "#ffffff"
+  haze: "#cfc9bf"
+  leak: "#ffd84d"
+  key_light: "#fff3d1"

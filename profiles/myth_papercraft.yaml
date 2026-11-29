@@ -10,6 +10,7 @@
 #   - 강조색은 1~2개, 화면의 5% 이하
 name: myth_papercraft
 extends: default.yaml
+label: "신화 · 2.5D 종이인형"
 description: "신화 쇼츠 · 2.5D 종이인형 · 다국어(ko/en) 나레이션+BGM+자막 · 9:16"
 default_lang: ko
 

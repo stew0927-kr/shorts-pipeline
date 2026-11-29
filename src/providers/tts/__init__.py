@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from ...profile import TTSConfig
 from .base import TTSProvider, TTSError
+from .cached_sentence_tts import CachedSentenceTTSProvider
 from .edge_tts_provider import EdgeTTSProvider
 from .silent_provider import SilentTTSProvider
 
 PROVIDERS: dict[str, type[TTSProvider]] = {
     EdgeTTSProvider.name: EdgeTTSProvider,
     SilentTTSProvider.name: SilentTTSProvider,
+    CachedSentenceTTSProvider.name: CachedSentenceTTSProvider,
     # "elevenlabs": ElevenLabsTTS,   # 유료 엔진을 붙일 자리
 }
 
@@ -22,6 +24,9 @@ ALIASES = {
     "edgetts": EdgeTTSProvider.name,
     "offline": SilentTTSProvider.name,
     "none": SilentTTSProvider.name,
+    "cached": CachedSentenceTTSProvider.name,
+    "sentence_cache": CachedSentenceTTSProvider.name,
+    "sentence-cache": CachedSentenceTTSProvider.name,
 }
 
 
@@ -43,6 +48,7 @@ __all__ = [
     "TTSError",
     "EdgeTTSProvider",
     "SilentTTSProvider",
+    "CachedSentenceTTSProvider",
     "create_tts",
     "provider_names",
 ]

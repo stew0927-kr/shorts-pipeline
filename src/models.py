@@ -20,6 +20,16 @@
     ComposeArtifacts   Composer                   -> pipeline(-> BuildResult)
     BuildResult        pipeline                   -> cli, server.jobs
 
+편(Episode) 운영 계약 — 서버·UI·에이전트가 같은 이름을 쓰도록 여기에 둔다.
+    EpisodeMeta        server.store               -> server.app, UI 목록/배너, tts-sync
+    SceneText          server.app                 -> cached_sentence TTS(문장 타임코드 입력)
+    SentenceTiming     TTS 공급자                 -> tts-sync 응답, 3단계 타임코드표
+    SceneTiming        TTS 공급자                 -> tts-sync 응답, 컷 길이 반영
+    TTSSyncResult      TTS 공급자                 -> server.app, UI
+    AssetRef           server.store / API         -> used_assets.json, 중복 소재 필터
+    HookChip           planner.hooks              -> server.app, 3단계 후킹 칩
+    HookChipResult     planner.hooks              -> server.app, UI
+
 의존 규칙
     * 이 모듈은 표준 라이브러리만 import 한다(프로젝트 내부 모듈을 import 하지 않는다).
       그래야 어느 단계에서도 안전하게 import 할 수 있고, 순환 import 가 생기지 않는다.
@@ -39,7 +49,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping
 
 if TYPE_CHECKING:  # 런타임 의존 없이 타입만 빌린다(순환 import 방지).
     from .profile import Profile
@@ -48,6 +58,43 @@ DEFAULT_LANG = "ko"
 
 #: 씬 id 가 비어 있을 때 붙이는 기본 접두사 (scene_01, scene_02, ...)
 SCENE_ID_PREFIX = "scene"
+
+# ---------------------------------------------------------------------------
+# 편(Episode) 상태 — 6단계 워크플로우
+# ---------------------------------------------------------------------------
+#: 편 목록/배너가 쓰는 상태. ``blocked`` 는 "사람이 풀어야 진행"(한도 소진·로그인 필요 등).
+EPISODE_STATUS_IN_PROGRESS = "in_progress"
+EPISODE_STATUS_DONE = "done"
+EPISODE_STATUS_BLOCKED = "blocked"
+EPISODE_STATUS_TRASH = "trash"
+EPISODE_STATUSES: tuple[str, ...] = (
+    EPISODE_STATUS_IN_PROGRESS,
+    EPISODE_STATUS_DONE,
+    EPISODE_STATUS_BLOCKED,
+    EPISODE_STATUS_TRASH,
+)
+EPISODE_STATUS_DEFAULT = EPISODE_STATUS_IN_PROGRESS
+EPISODE_STATUS_LABELS: dict[str, str] = {
+    EPISODE_STATUS_IN_PROGRESS: "진행 중",
+    EPISODE_STATUS_DONE: "완료",
+    EPISODE_STATUS_BLOCKED: "막힘",
+    EPISODE_STATUS_TRASH: "휴지통",
+}
+
+#: 1:주제·링크 2:소재 3:대본·음성 4:자동편집 5:썸네일·제목 6:내보내기
+EPISODE_STEPS: tuple[int, ...] = (1, 2, 3, 4, 5, 6)
+EPISODE_STEP_DEFAULT = 1
+EPISODE_STEP_LABELS: dict[int, str] = {
+    1: "주제·링크",
+    2: "소재",
+    3: "대본·음성",
+    4: "자동편집",
+    5: "썸네일·제목",
+    6: "내보내기",
+}
+
+#: 편을 만들 때 프로필을 고르지 않으면 쓰는 기본 채널 컨셉(``profiles/<id>.yaml``).
+DEFAULT_PROFILE = "myth_papercraft"
 
 
 class ScriptError(ValueError):
@@ -591,6 +638,465 @@ class BuildResult:
             "cues": [cue.to_dict() for cue in self.cues],
             "warnings": list(self.warnings),
             "work_dir": str(self.work_dir) if self.work_dir else None,
+        }
+
+
+# ===========================================================================
+# 편(Episode) 운영 계약
+# ===========================================================================
+def normalize_episode_status(
+    value: Any,
+    *,
+    strict: bool = False,
+    default: str = EPISODE_STATUS_DEFAULT,
+) -> str:
+    """``in_progress|done|blocked|trash`` 로 정규화한다.
+
+    ``strict=False``(저장된 파일을 읽을 때)는 모르는 값을 기본값으로 되돌려 편 전체를
+    못 읽게 만들지 않고, ``strict=True``(API 입력)는 ``ScriptError`` 로 거부한다.
+    """
+    text = str(value or "").strip().lower()
+    if text in EPISODE_STATUSES:
+        return text
+    if strict:
+        raise ScriptError(f"편 상태는 {', '.join(EPISODE_STATUSES)} 중 하나여야 합니다: {value!r}")
+    return default
+
+
+def normalize_episode_step(
+    value: Any,
+    *,
+    strict: bool = False,
+    default: int = EPISODE_STEP_DEFAULT,
+) -> int:
+    """1~6 단계 번호로 정규화한다(``"3"``/``3.0`` 허용)."""
+    if value in (None, ""):
+        if strict:
+            raise ScriptError("편 단계(step)가 비어 있습니다.")
+        return default
+    try:
+        step = int(float(value))
+    except (TypeError, ValueError):
+        if strict:
+            raise ScriptError(f"편 단계(step)는 1~6 숫자여야 합니다: {value!r}") from None
+        return default
+    if step in EPISODE_STEPS:
+        return step
+    if strict:
+        raise ScriptError(f"편 단계(step)는 1~6 사이여야 합니다: {value!r}")
+    return default
+
+
+@dataclass(frozen=True)
+class EpisodeMeta:
+    """편 하나의 운영 상태(대본과 별개로 목록·배너가 읽는 값).
+
+    ``story.json`` 의 ``meta.control_room.episode`` 에 저장되므로 대본 규격
+    (:class:`StoryScript`)과 하위 호환이 유지된다. 값이 없는 예전 ``story.json`` 은
+    기본값(진행 중·1단계·기본 프로필)으로 읽힌다.
+    """
+
+    status: str = EPISODE_STATUS_DEFAULT
+    step: int = EPISODE_STEP_DEFAULT
+    blocked_reason: str | None = None
+    profile: str = DEFAULT_PROFILE
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", normalize_episode_status(self.status))
+        object.__setattr__(self, "step", normalize_episode_step(self.step))
+        reason = str(self.blocked_reason).strip() if self.blocked_reason not in (None, "") else None
+        object.__setattr__(self, "blocked_reason", reason or None)
+        profile = str(self.profile or "").strip() or DEFAULT_PROFILE
+        object.__setattr__(self, "profile", profile)
+
+    # -- 생성 ---------------------------------------------------------------
+    @classmethod
+    def coerce(cls, raw: Any, *, strict: bool = False) -> "EpisodeMeta":
+        if raw is None:
+            return cls()
+        if isinstance(raw, EpisodeMeta):
+            return raw
+        if not isinstance(raw, Mapping):
+            if strict:
+                raise ScriptError(f"episode 는 객체여야 합니다: {raw!r}")
+            return cls()
+        data = dict(raw)
+        return cls(
+            status=normalize_episode_status(data.get("status"), strict=strict),
+            step=normalize_episode_step(data.get("step"), strict=strict),
+            blocked_reason=data.get("blocked_reason"),
+            profile=str(data.get("profile") or DEFAULT_PROFILE),
+        )
+
+    # -- 수정 ---------------------------------------------------------------
+    def with_patch(self, patch: Mapping[str, Any] | None, *, strict: bool = True) -> "EpisodeMeta":
+        """넘어온 필드만 바꾼 새 값을 돌려준다(부분 수정)."""
+        data = dict(patch or {})
+        unknown = set(data) - set(EPISODE_META_FIELDS)
+        if unknown and strict:
+            raise ScriptError(f"episode 에 없는 필드입니다: {', '.join(sorted(unknown))}")
+        return EpisodeMeta.coerce({**self.to_dict(), **{k: v for k, v in data.items() if k in EPISODE_META_FIELDS}}, strict=strict)
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.status == EPISODE_STATUS_BLOCKED
+
+    @property
+    def step_label(self) -> str:
+        return EPISODE_STEP_LABELS.get(self.step, "")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "step": self.step,
+            "blocked_reason": self.blocked_reason,
+            "profile": self.profile,
+        }
+
+
+#: EpisodeMeta 가 직접 소비하는 키(서버 schema 와 같은 목록이어야 한다).
+EPISODE_META_FIELDS = ("status", "step", "blocked_reason", "profile")
+
+
+# ===========================================================================
+# 문장 단위 타임코드 (cached_sentence TTS <-> 서버/UI)
+# ===========================================================================
+@dataclass(frozen=True)
+class SceneText:
+    """문장 타임코드를 만들 장면 하나(대본 -> TTS 입력).
+
+    문장을 나누는 것은 TTS 공급자의 몫이고, 이미 나눠 둔 문장을 넘기고 싶으면
+    ``sentences`` 를 채운다(에이전트/사람이 직접 나문 대본을 주입하는 경로).
+    """
+
+    scene_id: str
+    text: str
+    hint_duration_s: float | None = None
+    index: int = 0
+    sentences: tuple[str, ...] = ()
+
+    def resolved_sentences(self, splitter: "SentenceSplitter") -> list[str]:
+        if self.sentences:
+            return [item for item in (str(s).strip() for s in self.sentences) if item]
+        return splitter(self.text)
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"scene_id": self.scene_id, "text": self.text, "index": self.index}
+        if self.hint_duration_s is not None:
+            data["hint_duration_s"] = round(float(self.hint_duration_s), 3)
+        if self.sentences:
+            data["sentences"] = list(self.sentences)
+        return data
+
+
+#: ``SceneText.resolved_sentences`` 가 받는 문장 분리 함수의 모양(타입 힌트 전용).
+SentenceSplitter = Callable[[str], list[str]]
+
+
+@dataclass(frozen=True)
+class SentenceTiming:
+    """문장 하나의 합성 결과 타임코드(초).
+
+    ``cached`` 는 이번 호출에서 합성하지 않고 캐시를 재사용했다는 뜻이다.
+    ``start_s``/``end_s`` 는 전체 타임라인 기준(첫 문장이 0.0).
+    """
+
+    index: int
+    text: str
+    start_s: float
+    end_s: float
+    duration_s: float
+    cached: bool = False
+    scene_id: str = ""
+    audio_path: Path | None = None
+    voice: str = ""
+    speed: float = 1.0
+
+    def shifted(self, offset_s: float) -> "SentenceTiming":
+        """다른 장면 뒤로 밀어 붙인 사본(장면 시작 offset 반영)."""
+        shift = float(offset_s)
+        return SentenceTiming(
+            index=self.index,
+            text=self.text,
+            start_s=round(self.start_s + shift, 3),
+            end_s=round(self.end_s + shift, 3),
+            duration_s=self.duration_s,
+            cached=self.cached,
+            scene_id=self.scene_id,
+            audio_path=self.audio_path,
+            voice=self.voice,
+            speed=self.speed,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "text": self.text,
+            "start_s": round(self.start_s, 3),
+            "end_s": round(self.end_s, 3),
+            "duration_s": round(self.duration_s, 3),
+            "cached": self.cached,
+            "scene_id": self.scene_id,
+            "audio_path": str(self.audio_path) if self.audio_path else None,
+            "voice": self.voice,
+            "speed": round(float(self.speed), 3),
+        }
+
+
+@dataclass
+class SceneTiming:
+    """장면 하나의 타임코드 묶음(문장들 + 실제/힌트 길이)."""
+
+    scene_id: str
+    index: int
+    text: str
+    start_s: float
+    end_s: float
+    duration_s: float  #: 나레이션 실제 길이(문장 합)
+    hint_duration_s: float | None = None  #: 대본의 duration_hint_s
+    sentences: list[SentenceTiming] = field(default_factory=list)
+
+    @property
+    def effective_duration_s(self) -> float:
+        """4단계 컷 길이에 쓰는 값 — 나레이션과 힌트 중 긴 쪽(힌트가 여운을 만든다)."""
+        return round(max(self.duration_s, float(self.hint_duration_s or 0.0)), 3)
+
+    @property
+    def cached_sentences(self) -> int:
+        return sum(1 for item in self.sentences if item.cached)
+
+    @property
+    def synthesized_sentences(self) -> int:
+        return sum(1 for item in self.sentences if not item.cached)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "scene_id": self.scene_id,
+            "index": self.index,
+            "text": self.text,
+            "start_s": round(self.start_s, 3),
+            "end_s": round(self.end_s, 3),
+            "duration_s": round(self.duration_s, 3),
+            "effective_duration_s": self.effective_duration_s,
+            "hint_duration_s": round(float(self.hint_duration_s), 3) if self.hint_duration_s else None,
+            "cached_sentences": self.cached_sentences,
+            "synthesized_sentences": self.synthesized_sentences,
+            "sentences": [item.to_dict() for item in self.sentences],
+        }
+
+
+@dataclass
+class TTSSyncResult:
+    """문장별 TTS 동기화 한 번의 결과(timeline).
+
+    UI 3단계의 타임코드표와 4단계 컷 길이가 모두 이 객체에서 나온다.
+    """
+
+    lang: str
+    scenes: list[SceneTiming] = field(default_factory=list)
+    total_duration_s: float = 0.0
+    profile: str = ""
+    provider: str = ""
+    inner_provider: str = ""
+    voice: str = ""
+    speed: float = 1.0
+    cache_dir: Path | None = None
+    warnings: list[str] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def sentences(self) -> list[SentenceTiming]:
+        return [item for scene in self.scenes for item in scene.sentences]
+
+    @property
+    def cached_sentences(self) -> int:
+        return sum(scene.cached_sentences for scene in self.scenes)
+
+    @property
+    def synthesized_sentences(self) -> int:
+        return sum(scene.synthesized_sentences for scene in self.scenes)
+
+    def to_dict(self) -> dict[str, Any]:
+        sentences = self.sentences
+        return {
+            "lang": self.lang,
+            "profile": self.profile,
+            "provider": self.provider,
+            "inner_provider": self.inner_provider,
+            "voice": self.voice,
+            "speed": round(float(self.speed), 3),
+            "total_duration_s": round(float(self.total_duration_s), 3),
+            "sentence_count": len(sentences),
+            "cached_sentences": self.cached_sentences,
+            "synthesized_sentences": self.synthesized_sentences,
+            "cache_dir": str(self.cache_dir) if self.cache_dir else None,
+            "scenes": [scene.to_dict() for scene in self.scenes],
+            "sentences": [item.to_dict() for item in sentences],
+            "warnings": list(self.warnings),
+            "meta": self.meta,
+        }
+
+
+# ===========================================================================
+# 사용 소재(중복 필터) 계약
+# ===========================================================================
+#: 소재 식별 키의 접두사. ``url:...`` / ``sha256:...`` / ``path:...``
+ASSET_KEY_PREFIXES: tuple[str, ...] = ("url:", "sha256:", "path:")
+
+
+def normalize_asset_url(value: Any) -> str:
+    """소재 URL 비교용 정규화 — 소문자 scheme/host, fragment 제거, 끝 슬래시 제거."""
+    text = str(value or "").strip().split("#", 1)[0]
+    if not text:
+        return ""
+    match = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)(.*)$", text)
+    if match:
+        text = f"{match.group(1).lower()}://{match.group(2).lower()}{match.group(3)}"
+    return text.rstrip("/")
+
+
+def asset_key(*, url: Any = "", asset_hash: Any = "", path: Any = "") -> str:
+    """소재를 식별하는 키. url > sha256 해시 > 경로 순으로 하나를 쓴다.
+
+    사람이 읽고 손으로 비교할 수 있도록 해시 대신 원문을 담는다(파일 이름이 아니라
+    ``used_assets.json`` 의 값이므로 길이 문제가 없다).
+    """
+    normalized = normalize_asset_url(url)
+    if normalized:
+        return f"url:{normalized}"
+    digest = str(asset_hash or "").strip().lower()
+    if digest.startswith("sha256:"):
+        digest = digest[len("sha256:") :].strip()
+    if digest:
+        return f"sha256:{digest}"
+    text = str(path or "").strip().replace("\\", "/")
+    if text:
+        return f"path:{text}"
+    raise ScriptError("소재는 url / asset_hash / path 중 하나가 있어야 식별할 수 있습니다.")
+
+
+@dataclass(frozen=True)
+class AssetRef:
+    """이미 쓴 소재 하나(중복 소재 필터의 단위).
+
+    ``key`` 는 url/hash/path 에서 만든 식별자이며, 같은 키가 두 번 들어오면 한 번만 남긴다.
+    ``used_at`` 은 서버가 기록 시각을 채운다(계약만 여기서 정의).
+    """
+
+    key: str = ""
+    url: str = ""
+    asset_hash: str = ""
+    path: str = ""
+    label: str = ""
+    source: str = ""
+    scene_id: str = ""
+    used_at: str = ""
+
+    def __post_init__(self) -> None:
+        key = str(self.key or "").strip() or asset_key(url=self.url, asset_hash=self.asset_hash, path=self.path)
+        object.__setattr__(self, "key", key)
+        object.__setattr__(self, "url", normalize_asset_url(self.url))
+        object.__setattr__(self, "asset_hash", str(self.asset_hash or "").strip().lower())
+        object.__setattr__(self, "path", str(self.path or "").strip().replace("\\", "/"))
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "AssetRef":
+        if isinstance(raw, AssetRef):
+            return raw
+        if isinstance(raw, str):
+            text = raw.strip()
+            return cls(asset_hash=text) if text.lower().startswith("sha256:") else cls(url=text)
+        if not isinstance(raw, Mapping):
+            raise ScriptError(f"소재는 문자열 또는 객체여야 합니다: {raw!r}")
+        data = dict(raw)
+        return cls(
+            key=str(data.get("key") or ""),
+            url=data.get("url") or data.get("href") or "",
+            asset_hash=data.get("asset_hash") or data.get("sha256") or data.get("hash") or "",
+            path=data.get("path") or data.get("file") or "",
+            label=str(data.get("label") or data.get("title") or ""),
+            source=str(data.get("source") or ""),
+            scene_id=str(data.get("scene_id") or ""),
+            used_at=str(data.get("used_at") or ""),
+        )
+
+    def with_used_at(self, stamp: str) -> "AssetRef":
+        return AssetRef(
+            key=self.key,
+            url=self.url,
+            asset_hash=self.asset_hash,
+            path=self.path,
+            label=self.label,
+            source=self.source,
+            scene_id=self.scene_id,
+            used_at=stamp or self.used_at,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"key": self.key}
+        if self.url:
+            data["url"] = self.url
+        if self.asset_hash:
+            data["asset_hash"] = self.asset_hash
+        if self.path:
+            data["path"] = self.path
+        if self.label:
+            data["label"] = self.label
+        if self.source:
+            data["source"] = self.source
+        if self.scene_id:
+            data["scene_id"] = self.scene_id
+        if self.used_at:
+            data["used_at"] = self.used_at
+        return data
+
+
+# ===========================================================================
+# 후킹 첫 문장 칩
+# ===========================================================================
+@dataclass(frozen=True)
+class HookChip:
+    """3단계 첫 문장 후보 하나(원클릭 교체 단위)."""
+
+    index: int
+    text: str
+    tone: str = ""
+    pattern: str = ""
+    reason: str = ""
+    source: str = "rule"  #: ``rule``(규칙 생성) | ``injected``(사람/에이전트가 직접 준 문장)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "index": self.index,
+            "text": self.text,
+            "tone": self.tone,
+            "pattern": self.pattern,
+            "reason": self.reason,
+            "source": self.source,
+        }
+
+
+@dataclass
+class HookChipResult:
+    """후킹 칩 3개 묶음. ``known_tone`` 이 False 면 기본 톤 템플릿으로 대신 만들었다는 뜻."""
+
+    topic: str
+    tone: str
+    chips: list[HookChip] = field(default_factory=list)
+    profile: str = ""
+    known_tone: bool = True
+    source: str = "rule"
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "topic": self.topic,
+            "tone": self.tone,
+            "profile": self.profile,
+            "known_tone": self.known_tone,
+            "source": self.source,
+            "chips": [chip.to_dict() for chip in self.chips],
+            "warnings": list(self.warnings),
         }
 
 
