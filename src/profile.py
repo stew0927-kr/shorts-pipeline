@@ -241,6 +241,7 @@ class TTSConfig:
     rate: str = "+0%"
     pitch: str = "+0Hz"
     volume: str = "+0%"
+    speed: float = 1.0  #: 숫자 배속(1.0=원속). ``rate`` 문자열과 함께 쓰며, 캐시 키의 일부다.
     options: dict[str, Any] = field(default_factory=dict)
 
     def voice_for(self, lang: str) -> str | None:
@@ -262,14 +263,21 @@ class TTSConfig:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> "TTSConfig":
         raw = dict(raw or {})
-        known = {"provider", "voice_by_lang", "voices", "rate", "pitch", "volume"}
+        known = {"provider", "voice_by_lang", "voices", "rate", "pitch", "volume", "speed"}
         options = {k: v for k, v in raw.items() if k not in known}
+        try:
+            speed = float(raw.get("speed", 1.0) or 1.0)
+        except (TypeError, ValueError) as exc:
+            raise ProfileError(f"tts.speed 는 숫자여야 합니다: {raw.get('speed')!r}") from exc
+        if not 0.5 <= speed <= 2.0:
+            raise ProfileError("tts.speed 는 0.5~2.0 사이여야 합니다(1.0 = 원속).")
         return cls(
             provider=str(raw.get("provider", "edge_tts")),
             voice_by_lang={str(k): str(v) for k, v in dict(raw.get("voice_by_lang") or raw.get("voices") or {}).items()},
             rate=str(raw.get("rate", "+0%")),
             pitch=str(raw.get("pitch", "+0Hz")),
             volume=str(raw.get("volume", "+0%")),
+            speed=speed,
             options=options,
         )
 
@@ -286,8 +294,47 @@ class RendererConfig:
 
 
 @dataclass
+class LayoutSpec:
+    """화면 배치 기본값(9:16 프리뷰·4단계 자동편집이 읽는다).
+
+    아직 합성기에는 연결되지 않은 "계획값"이다. 프로필별로 UI 미리보기가 이 값을 쓰고,
+    4단계에서 컷을 만들 때 같은 값을 쓴다(이동/드래그하는 값과 한 곳에서 나아가야 한다).
+    """
+
+    top_title_lines: int = 2  #: 상단 고정 제목 줄 수(0 이면 상단 제목 없음)
+    subtitle_y: float = 0.82  #: 자막 기본 세로 위치(0=맨 위, 1=맨 아래)
+    blur_original_subtitles: bool = False  #: 원어 자막이 박힌 소재에서 지울 영역 표시
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> "LayoutSpec":
+        raw = dict(raw or {})
+        layout = cls(
+            top_title_lines=int(raw.get("top_title_lines", 2)),
+            subtitle_y=float(raw.get("subtitle_y", 0.82)),
+            blur_original_subtitles=bool(raw.get("blur_original_subtitles", False)),
+        )
+        if not 0.0 <= layout.subtitle_y <= 1.0:
+            raise ProfileError("layout.subtitle_y 는 0.0~1.0 사이여야 합니다(0=맨 위, 1=맨 아래).")
+        if layout.top_title_lines < 0:
+            raise ProfileError("layout.top_title_lines 는 0 이상이어야 합니다.")
+        return layout
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "top_title_lines": self.top_title_lines,
+            "subtitle_y": round(float(self.subtitle_y), 3),
+            "blur_original_subtitles": self.blur_original_subtitles,
+        }
+
+
+@dataclass
 class Profile:
-    """한 채널 컨셉의 모든 스타일 값."""
+    """한 채널 컨셉의 모든 스타일 값.
+
+    ``id`` 는 파일 이름·프로필 선택 값(``profiles/<id>.yaml``)이고, ``name`` 은 합성기
+    출력 파일명에 들어가는 이름이다. 기존 프로필은 ``name`` 만 있으므로 ``id`` 가 비면
+    ``name``/파일 이름을 그대로 쓴다(하위 호환).
+    """
 
     name: str
     description: str = ""
@@ -303,10 +350,23 @@ class Profile:
     default_lang: str = DEFAULT_LANG
     source_path: Path | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    # -- 채널 컨셉(계획 단계의 값) -----------------------------------------
+    profile_id: str = ""  #: 프로필 선택 값(``profiles/<id>.yaml``)
+    label: str = ""  #: UI 에 보이는 이름("상품 · 판촉/리뷰")
+    sourcing_mode: str = "palette_prompt"  #: ``palette_prompt`` | ``media_basket`` | ``manual``
+    visual_renderer: str = ""  #: 비우면 ``renderer.name``
+    planner_tone: str = "epic_story"  #: 후킹/대본 톤(``src/planner/hooks.py``)
+    tts_default_speed: float = 1.0  #: 이 채널의 기본 배속(프로필 ``tts.speed`` 가 없을 때)
+    layout: LayoutSpec = field(default_factory=LayoutSpec)
 
     @property
     def size(self) -> tuple[int, int]:
         return self.video.size
+
+    @property
+    def renderer_name(self) -> str:
+        """실제로 렌더링할 엔진 이름(프로필이 ``visual_renderer`` 로 덮어쓸 수 있다)."""
+        return self.visual_renderer or self.renderer.name
 
     def color(self, role: str, default: str = "#e8dcc4") -> str:
         value = self.palette.get(role, default)
@@ -318,6 +378,25 @@ class Profile:
         merged.update(self.palette)
         return merged
 
+    def summary(self) -> dict[str, Any]:
+        """UI 선택 목록용 요약(API 키·네트워크 없이 파일만으로 만든다)."""
+        return {
+            "id": self.profile_id or self.name,
+            "name": self.name,
+            "label": self.label or self.name,
+            "description": self.description,
+            "sourcing_mode": self.sourcing_mode,
+            "visual_renderer": self.renderer_name,
+            "planner_tone": self.planner_tone,
+            "tts_provider": self.tts.provider,
+            "tts_default_speed": round(float(self.tts_default_speed or self.tts.speed or 1.0), 3),
+            "default_lang": self.default_lang,
+            "languages": sorted(self.tts.voice_by_lang),
+            "size": list(self.size),
+            "layout": self.layout.to_dict(),
+            "source_path": str(self.source_path) if self.source_path else None,
+        }
+
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any], source: Path | None = None) -> "Profile":
         data = dict(raw or {})
@@ -327,13 +406,20 @@ class Profile:
             hex_to_rgb(value)
             palette[str(key)] = str(value)
         output = dict(data.get("output") or {})
+        tts = TTSConfig.from_dict(data.get("tts"))
+        try:
+            tts_default_speed = float(data.get("tts_default_speed", tts.speed) or tts.speed)
+        except (TypeError, ValueError) as exc:
+            raise ProfileError(f"tts_default_speed 는 숫자여야 합니다: {data.get('tts_default_speed')!r}") from exc
+        if not 0.5 <= tts_default_speed <= 2.0:
+            raise ProfileError("tts_default_speed 는 0.5~2.0 사이여야 합니다(1.0 = 원속).")
         profile = cls(
             name=name,
             description=str(data.get("description") or ""),
             video=VideoSpec.from_dict(data.get("video")),
             audio=AudioSpec.from_dict(data.get("audio")),
             subtitles=SubtitleStyle.from_dict(data.get("subtitles")),
-            tts=TTSConfig.from_dict(data.get("tts")),
+            tts=tts,
             renderer=RendererConfig.from_dict(data.get("renderer")),
             palette=palette,
             output_dir=str(output.get("dir", data.get("output_dir", "output"))),
@@ -342,6 +428,13 @@ class Profile:
             default_lang=normalize_lang(str(data.get("default_lang") or DEFAULT_LANG)) or DEFAULT_LANG,
             source_path=source,
             raw=data,
+            profile_id=str(data.get("id") or (source.stem if source else name)).strip() or name,
+            label=str(data.get("label") or ""),
+            sourcing_mode=str(data.get("sourcing_mode") or "palette_prompt"),
+            visual_renderer=str(data.get("visual_renderer") or ""),
+            planner_tone=str(data.get("planner_tone") or "epic_story"),
+            tts_default_speed=tts_default_speed,
+            layout=LayoutSpec.from_dict(data.get("layout")),
         )
         if "{lang}" not in profile.output_filename:
             raise ProfileError("output.filename 에는 {lang} 자리표시자가 필요합니다(예: output_{lang}.mp4).")
@@ -434,6 +527,30 @@ def list_profiles(search_dirs: list[Path] | None = None) -> list[Path]:
         for path in sorted(folder.glob("*.y*ml")):
             seen.setdefault(path.stem, path)
     return list(seen.values())
+
+
+def profile_summaries(search_dirs: list[Path] | None = None) -> list[dict[str, Any]]:
+    """``profiles/*.yaml`` 을 읽어 UI 선택 목록용 요약을 만든다(API 키·네트워크 불필요).
+
+    깨진 프로필 하나가 목록 전체를 막지 않도록, 읽지 못한 파일은 ``error`` 키를 달아
+    돌려준다(선택 목록에서 바로 고칠 수 있게).
+    """
+    summaries: list[dict[str, Any]] = []
+    for path in list_profiles(search_dirs):
+        try:
+            summaries.append(load_profile(path).summary())
+        except (ProfileError, OSError) as exc:
+            summaries.append(
+                {
+                    "id": path.stem,
+                    "name": path.stem,
+                    "label": path.stem,
+                    "source_path": str(path),
+                    "error": str(exc),
+                }
+            )
+    summaries.sort(key=lambda item: (item.get("error") is not None, str(item.get("id"))))
+    return summaries
 
 
 def default_profile_dir() -> Path:

@@ -69,7 +69,7 @@ python -m src.cli build ... --json                           # 결과 JSON
 
 ```
 shorts-pipeline/
-├─ profiles/        채널 스타일 YAML (default, myth_papercraft)
+├─ profiles/        채널 스타일 YAML (default, myth_papercraft, product_promo)
 ├─ presets/         팔레트 프리셋 (myth_palettes.yaml)
 ├─ examples/        샘플 대본·계획서 JSON
 ├─ src/             실행 코드
@@ -80,7 +80,7 @@ shorts-pipeline/
 │  ├─ composer/     Composer 인터페이스 + FFmpeg 합성기
 │  ├─ providers/    TTS · 렌더러 인터페이스와 레지스트리, 구현체
 │  ├─ planner/      계획서 규격·플래너(rule/openai)·팔레트·템플릿
-│  ├─ server/       FastAPI 서버(프로젝트 저장소·렌더 잡)
+│  ├─ server/       FastAPI 서버(프로젝트·편 상태·소재 필터·tts-sync·렌더 잡)
 │  └─ mcp_bridge/   관제실/Hermes 용 MCP 도구
 ├─ tests/           pytest 스모크 + 구조 경계 테스트
 ├─ docs/            ARCHITECTURE.md(구조 지도), 연동·UI 문서
@@ -165,6 +165,28 @@ output:  { dir: output, work_dir: build, filename: "output_{lang}.mp4" }
   렌더러와 자막이 같은 팔레트를 쓰므로 채널 컨셉을 바꿀 때 YAML 한 곳만 고치면 됩니다.
 - **자막 안전 영역**: 세로 영상 하단 UI(캡션·버튼)를 피해 `margin_v` 를 크게(250~260) 둡니다.
 - `output.filename` 에는 `{lang}` 이 반드시 있어야 합니다(없으면 로딩 단계에서 오류).
+
+### 4-1. 채널 컨셉 필드 (멀티 프로필)
+
+같은 엔진·같은 UI 위에서 편을 만들 때 고른 프로필에 따라 **소재 방식·렌더러·말투·배속·배치**가
+자동으로 바뀝니다. 값은 모두 선택이고 없으면 기본값이 쓰입니다.
+
+```yaml
+id: product_promo            # 프로필 선택 값(GET /api/profiles 의 id)
+label: "상품 · 판촉/리뷰"      # UI 에 보이는 이름
+sourcing_mode: media_basket   # palette_prompt(생성) | media_basket(모아 둔 소재) | manual
+visual_renderer: clip_kenburns # 계획한 렌더러(엔진이 없으면 renderer.name 으로 렌더)
+planner_tone: hooking_promo   # epic_story | hooking_promo | informative (src/planner/hooks.py)
+tts_default_speed: 1.15       # 숫자 배속(1.15 -> rate "+15%")
+layout:
+  top_title_lines: 2          # 상단 고정 제목 줄 수
+  subtitle_y: 0.46            # 자막 세로 위치(0=맨 위, 1=맨 아래)
+  blur_original_subtitles: true  # 원어 자막을 지울 영역 표시
+```
+
+- 예시: [`profiles/product_promo.yaml`](profiles/product_promo.yaml) (`default.yaml` 을 extends).
+- `layout` 은 아직 **계획값**입니다(합성기·프리뷰 연결은 다음 단계, 실제 자막 위치는 `subtitles.margin_v`).
+- 프로필 목록은 `GET /api/profiles` 로 API 키 없이 바로 나옵니다(YAML 만 읽습니다).
 
 ---
 
@@ -306,7 +328,8 @@ python -m pytest tests/test_architecture_boundaries.py -q   # 구조 경계만 �
 - `simple_card` 스틸 생성(Pillow 없으면 skip), papercraft 장면 계약 JSON
 - ffmpeg 가 있으면 **실제 mp4 합성까지**(무음 TTS, 360x640·12fps 로 축소해 몇 초 안에)
 - 구조 경계: 데이터 계약은 `src/models.py` 한곳인지, 파이프라인이 구체 엔진을 직접 import 하지 않는지,
-  서버와 계약의 규칙(언어 정규화·slug·씬 예약 키)이 어긋나지 않는지
+  서버가 import 시점에 파이프라인을 끌어오지 않는지, 서버와 계약의 규칙(언어 정규화·slug·씬 예약 키·편 상태·소재 키)이 어긋나지 않는지
+- 편 상태/목록 필터, 사용 소재 중복 필터, 문장 캐시 TTS(부분 재생성·타임코드, 오프라인), 후킹 칩 규칙/주입
 
 렌더 결과를 눈으로 확인할 때:
 

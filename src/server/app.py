@@ -5,11 +5,18 @@
 관제실(control-room) 상단 상태 바와 웹 UI 가 쓰는 최소 API 만 담는다.
 
     GET    /api/health                     상태 바용 헬스체크
-    GET    /api/projects                   프로젝트 목록
+    GET    /api/projects                   프로젝트 목록(상태/프로필 필터)
     POST   /api/projects                   프로젝트 생성
-    GET    /api/projects/{id}              프로젝트 상세(대본 포함)
-    PUT    /api/projects/{id}              씬 대본/설정 저장(부분 수정)
+    GET    /api/projects/{id}              프로젝트 상세(대본 + 편 상태)
+    PUT    /api/projects/{id}              씬 대본/설정/편 상태 저장(부분 수정)
     DELETE /api/projects/{id}              프로젝트 삭제
+    PUT    /api/projects/{id}/episode      편 상태·단계·프로필만 수정
+    GET    /api/projects/{id}/assets/used  이미 쓴 소재 목록
+    POST   /api/projects/{id}/assets/used  이미 쓴 소재 등록
+    POST   /api/projects/{id}/assets/filter 후보 소재 중복 필터(기록 안 함)
+    POST   /api/projects/{id}/tts-sync     문장별 TTS 재합성 + 타임코드
+    POST   /api/projects/{id}/hook-chips   첫 문장 후킹 후보(규칙/직접 주입)
+    GET    /api/profiles                   프로필 목록(선택 드롭다운)
     POST   /api/projects/{id}/render       렌더 잡 등록 -> job_id
     GET    /api/jobs/{job_id}              렌더 진행률 조회
     GET    /api/jobs?project_id=...        잡 목록(최신순)
@@ -21,6 +28,8 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -30,8 +39,9 @@ from pydantic import BaseModel, ConfigDict
 
 from . import __version__
 from .jobs import MODE_AUTO, MODES, JobRegistry, RenderRunner
-from .schema import StoryValidationError
+from .schema import DEFAULT_PROFILE, StoryValidationError
 from .store import ProjectExists, ProjectNotFound, ProjectStore
+from .tts_sync import EngineUnavailable, PipelineFeatureUnavailable, sync_project
 
 PROJECTS_DIR_ENV = "SHORTS_PROJECTS_DIR"
 CORS_ENV = "SHORTS_CORS_ALLOW_ORIGINS"
@@ -82,6 +92,118 @@ class RenderIn(BaseModel):
     stills_only: bool = False
     bgm: str | None = None
     mode: str | None = None
+
+
+class EpisodeIn(BaseModel):
+    """편 상태·단계·프로필만 바꾸는 본문(대본은 건드리지 않는다)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    status: str | None = None
+    step: int | None = None
+    blocked_reason: str | None = None
+    profile: str | None = None
+
+
+class AssetIn(BaseModel):
+    """소재 하나(문자열 대신 객체로 보낼 때). url/hash/path 중 하나가 있으면 된다."""
+
+    model_config = ConfigDict(extra="allow")
+
+    url: str | None = None
+    asset_hash: str | None = None
+    path: str | None = None
+    label: str | None = None
+    source: str | None = None
+    scene_id: str | None = None
+
+
+class UsedAssetsIn(BaseModel):
+    """이미 쓴 소재 등록 본문."""
+
+    model_config = ConfigDict(extra="allow")
+
+    assets: list[AssetIn | str]
+    source: str | None = None
+    scene_id: str | None = None
+
+
+class AssetFilterIn(BaseModel):
+    """중복 필터 본문 — 후보 소재 목록만 보낸다(기록은 바꾸지 않는다)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    assets: list[AssetIn | str]
+
+
+class TTSSyncIn(BaseModel):
+    """문장별 TTS 재합성 요청. 전부 선택이고, 비우면 대본·편 메타의 값을 쓴다."""
+
+    model_config = ConfigDict(extra="allow")
+
+    lang: str | None = None
+    profile: str | None = None
+    inner: str | None = None  #: 실제 합성 엔진(silent 면 오프라인)
+    speed: float | None = None
+    voice: str | None = None
+    force: bool = False
+    scene_durations: dict[str, float] | None = None
+    sentences: dict[str, list[str]] | None = None
+
+
+class HookChipsIn(BaseModel):
+    """후킹 첫 문장 후보 요청. ``candidates`` 를 주면 그것을 먼저 쓰고 모자라면 규칙으로 채운다."""
+
+    model_config = ConfigDict(extra="allow")
+
+    topic: str | None = None
+    tone: str | None = None
+    profile: str | None = None
+    lang: str | None = None
+    count: int = 3
+    candidates: list[str | dict[str, Any]] | None = None
+
+
+def _require_profile_exists(profile_ref: str) -> None:
+    """프로필 id 오타를 저장 전에 잡아 400 으로 돌려준다(프로필 모듈이 없는 배포에는 건너뜀)."""
+    if not profile_ref:
+        return
+    root = Path(__file__).resolve().parents[2]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from src.profile import ProfileError, load_profile
+    except Exception:  # noqa: BLE001 - 서버만 있는 배포에서는 검증하지 않는다
+        return
+    try:
+        load_profile(profile_ref)
+    except (ProfileError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=f"프로필을 찾을 수 없습니다({profile_ref}): {exc}") from exc
+
+
+def _validate_profile_fields(body: dict[str, Any]) -> None:
+    """본문의 ``profile``(최상위 또는 ``episode`` 안) 이 실제 프로필인지 확인한다."""
+    _require_profile_exists(str(body.get("profile") or ""))
+    nested = body.get("episode")
+    if isinstance(nested, dict):
+        _require_profile_exists(str(nested.get("profile") or ""))
+
+
+def _project_tone(profile_ref: str) -> str | None:
+    """프로필의 ``planner_tone`` (프로필 패키지를 쓸 수 없으면 None)."""
+    if not profile_ref:
+        return None
+    root = Path(__file__).resolve().parents[2]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from src.profile import ProfileError, load_profile
+    except Exception:  # noqa: BLE001 - 톤은 힌트일 뿐이라 없으면 기본 톤
+        return None
+    try:
+        return load_profile(profile_ref).planner_tone
+    except (ProfileError, OSError):
+        return None
 
 
 def _payload(model: BaseModel | None) -> dict[str, Any]:
@@ -137,6 +259,24 @@ def create_app(
     async def _invalid(_: Request, exc: StoryValidationError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @app.exception_handler(PipelineFeatureUnavailable)
+    async def _feature_missing(_: Request, exc: PipelineFeatureUnavailable) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(exc), "hint": "파이프라인 코드가 있는 저장소 루트에서 서버를 띄워 주세요."},
+        )
+
+    @app.exception_handler(EngineUnavailable)
+    async def _engine_missing(_: Request, exc: EngineUnavailable) -> JSONResponse:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "detail": str(exc),
+                "engine": exc.engine,
+                "hint": "오프라인·키 없이 확인하려면 inner 에 silent 를 보내세요.",
+            },
+        )
+
     # -- 상태 --------------------------------------------------------------
     @app.get("/api/health", summary="관제실 상태 바용 헬스체크")
     def health() -> dict[str, str]:
@@ -144,13 +284,18 @@ def create_app(
 
     # -- 프로젝트 ----------------------------------------------------------
     @app.get("/api/projects", summary="프로젝트 목록")
-    def list_projects() -> dict[str, Any]:
-        projects = store.list_projects()
+    def list_projects(
+        status: str | None = Query(default=None, description="편 상태(쉼표로 여러 개)"),
+        profile: str | None = Query(default=None, description="프로필 id"),
+    ) -> dict[str, Any]:
+        projects = store.list_projects(status=status, profile=profile)
         return {"projects": projects, "count": len(projects)}
 
     @app.post("/api/projects", status_code=201, summary="프로젝트 생성")
     def create_project(payload: ProjectIn) -> dict[str, Any]:
-        return store.create_project(_payload(payload))
+        body = _payload(payload)
+        _validate_profile_fields(body)
+        return store.create_project(body)
 
     @app.get("/api/projects/{project_id}", summary="프로젝트 상세")
     def get_project(project_id: str) -> dict[str, Any]:
@@ -158,7 +303,9 @@ def create_app(
 
     @app.put("/api/projects/{project_id}", summary="씬 대본/설정 저장")
     def update_project(project_id: str, payload: ProjectIn) -> dict[str, Any]:
-        return store.update_project(project_id, _payload(payload))
+        body = _payload(payload)
+        _validate_profile_fields(body)
+        return store.update_project(project_id, body)
 
     @app.delete("/api/projects/{project_id}", status_code=204, summary="프로젝트 삭제")
     def delete_project(project_id: str) -> Response:
@@ -181,6 +328,101 @@ def create_app(
             ) from exc
         scene = next((item for item in project["scenes"] if item.get("id") == scene_id), None)
         return {"scene": scene, "project": project}
+
+    # -- 편 상태 ----------------------------------------------------------
+    @app.put("/api/projects/{project_id}/episode", summary="편 상태·단계·프로필 수정")
+    def update_episode(project_id: str, payload: EpisodeIn) -> dict[str, Any]:
+        body = _payload(payload)
+        _validate_profile_fields(body)
+        return store.update_episode(project_id, body)
+
+    # -- 사용 소재(중복 필터) --------------------------------------------
+    @app.get("/api/projects/{project_id}/assets/used", summary="이미 쓴 소재 목록")
+    def get_used_assets(project_id: str) -> dict[str, Any]:
+        return {"project_id": project_id, **store.get_used_assets(project_id)}
+
+    @app.post("/api/projects/{project_id}/assets/used", status_code=201, summary="이미 쓴 소재 등록")
+    def record_used_assets(project_id: str, payload: UsedAssetsIn) -> dict[str, Any]:
+        body = _payload(payload)
+        assets = body.pop("assets", [])
+        result = store.record_used_assets(
+            project_id,
+            assets,
+            source=str(body.get("source") or ""),
+            scene_id=str(body.get("scene_id") or ""),
+        )
+        return {"project_id": project_id, **result}
+
+    @app.post("/api/projects/{project_id}/assets/filter", summary="후보 소재 중복 필터")
+    def filter_assets(project_id: str, payload: AssetFilterIn) -> dict[str, Any]:
+        body = _payload(payload)
+        result = store.filter_assets(project_id, body.get("assets") or [])
+        return {"project_id": project_id, **result}
+
+    # -- 대본·음성 동기화 -------------------------------------------------
+    @app.post("/api/projects/{project_id}/tts-sync", summary="문장별 TTS 재합성 + 타임코드")
+    def tts_sync(project_id: str, payload: TTSSyncIn | None = None) -> dict[str, Any]:
+        body = _payload(payload)
+        return sync_project(
+            store,
+            project_id,
+            lang=body.get("lang"),
+            profile=body.get("profile"),
+            inner=body.get("inner"),
+            speed=body.get("speed"),
+            voice=body.get("voice"),
+            force=bool(body.get("force")),
+            scene_durations=body.get("scene_durations"),
+            sentences=body.get("sentences"),
+        )
+
+    # -- 후킹 첫 문장 칩 ---------------------------------------------------
+    @app.post("/api/projects/{project_id}/hook-chips", summary="후킹 첫 문장 후보")
+    def hook_chips(project_id: str, payload: HookChipsIn | None = None) -> dict[str, Any]:
+        body = _payload(payload)
+        detail = store.get_project(project_id)
+        topic = str(body.get("topic") or "").strip() or str(detail.get("title_text") or project_id)
+        profile_ref = str(body.get("profile") or detail.get("profile") or "").strip()
+        tone = body.get("tone") or _project_tone(profile_ref)
+        try:
+            from src.planner.hooks import build_hook_chips  # type: ignore[import-not-found]
+        except Exception as exc:  # noqa: BLE001 - 파이프라인 없는 배포
+            raise HTTPException(
+                status_code=503,
+                detail=f"후킹 칩 모듈(src.planner.hooks)을 불러올 수 없습니다: {exc}",
+            ) from exc
+        result = build_hook_chips(
+            topic,
+            tone=str(tone or "epic_story"),
+            profile=profile_ref,
+            count=body.get("count", 3),
+            lang=str(body.get("lang") or detail.get("default_lang") or "ko"),
+            candidates=body.get("candidates"),
+        )
+        return {"project_id": project_id, **result.to_dict()}
+
+    # -- 프로필 ----------------------------------------------------------
+    @app.get("/api/profiles", summary="프로필 목록(선택 드롭다운)")
+    def list_profiles() -> dict[str, Any]:
+        root = Path(__file__).resolve().parents[2]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        try:
+            from src.profile import profile_summaries  # type: ignore[import-not-found]
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=503,
+                detail=f"프로필 모듈(src.profile)을 불러올 수 없습니다: {exc}",
+            ) from exc
+        items = profile_summaries()
+        tones: list[str] = []
+        try:
+            from src.planner.hooks import known_tones  # type: ignore[import-not-found]
+
+            tones = known_tones()
+        except Exception:  # noqa: BLE001 - 톤 목록은 없어도 프로필 목록은 보여 준다
+            tones = []
+        return {"profiles": items, "count": len(items), "default": DEFAULT_PROFILE, "planner_tones": tones}
 
     # -- 렌더 --------------------------------------------------------------
     @app.post("/api/projects/{project_id}/render", status_code=202, summary="렌더 잡 등록")

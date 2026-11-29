@@ -30,6 +30,29 @@ MAX_TEXT_LEN = 4000
 #: 프로젝트 폴더 이름으로 쓸 수 있는 id (경로 탈출 방지를 위해 ASCII 만 허용)
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
+# ---------------------------------------------------------------------------
+# 편(Episode) 상태 — ``src.models`` 와 같은 규칙이어야 한다
+# ---------------------------------------------------------------------------
+#: 서버는 파이프라인 패키지(``src.models``) 없이도 떠야 해서 규칙을 여기에 한 번 더 둔다.
+#: 두 벌이 어긋나지 않는지는 ``tests/test_architecture_boundaries.py`` 가 검사한다.
+EPISODE_STATUSES = ("in_progress", "done", "blocked", "trash")
+EPISODE_STATUS_DEFAULT = "in_progress"
+EPISODE_STATUS_LABELS = {
+    "in_progress": "진행 중",
+    "done": "완료",
+    "blocked": "막힘",
+    "trash": "휴지통",
+}
+EPISODE_STEPS = (1, 2, 3, 4, 5, 6)
+EPISODE_STEP_DEFAULT = 1
+EPISODE_STEP_LABELS = {1: "주제·링크", 2: "소재", 3: "대본·음성", 4: "자동편집", 5: "썸네일·제목", 6: "내보내기"}
+EPISODE_META_FIELDS = ("status", "step", "blocked_reason", "profile")
+DEFAULT_PROFILE = "myth_papercraft"
+
+#: 편 상태가 저장되는 자리(``story.json`` -> ``meta.control_room.episode``).
+CONTROL_ROOM_NAMESPACE = "control_room"
+EPISODE_META_KEY = "episode"
+
 #: 씬 확장 필드로 넘기면 안 되는 예약 키. ``src.models.SCENE_KNOWN_KEYS`` 와 같은 목록이며,
 #: 두 벌이 어긋나지 않는지는 ``tests/test_architecture_boundaries.py`` 가 검사한다.
 #: (서버는 파이프라인 패키지 없이도 떠야 해서 models 를 import 하지 않는다.)
@@ -94,6 +117,176 @@ def normalize_lang(code: Any) -> str:
 
 def is_valid_project_id(value: str) -> bool:
     return bool(PROJECT_ID_RE.match(str(value or "")))
+
+
+# ---------------------------------------------------------------------------
+# 편 상태
+# ---------------------------------------------------------------------------
+def normalize_episode_status(value: Any, *, strict: bool = False, default: str = EPISODE_STATUS_DEFAULT) -> str:
+    """``in_progress|done|blocked|trash`` 로 정규화(``src.models`` 와 같은 규칙)."""
+    text = str(value or "").strip().lower()
+    if text in EPISODE_STATUSES:
+        return text
+    if strict:
+        raise StoryValidationError(
+            f"편 상태(status)는 {', '.join(EPISODE_STATUSES)} 중 하나여야 합니다: {value!r}"
+        )
+    return default
+
+
+def normalize_episode_step(value: Any, *, strict: bool = False, default: int = EPISODE_STEP_DEFAULT) -> int:
+    """1~6 단계 번호로 정규화(``"3"``/``3.0`` 허용)."""
+    if value in (None, ""):
+        if strict:
+            raise StoryValidationError("편 단계(step)가 비어 있습니다.")
+        return default
+    try:
+        step = int(float(value))
+    except (TypeError, ValueError):
+        if strict:
+            raise StoryValidationError(f"편 단계(step)는 1~6 숫자여야 합니다: {value!r}") from None
+        return default
+    if step in EPISODE_STEPS:
+        return step
+    if strict:
+        raise StoryValidationError(f"편 단계(step)는 1~6 사이여야 합니다: {value!r}")
+    return default
+
+
+def normalize_episode_meta(
+    raw: Any = None,
+    base: Any = None,
+    *,
+    strict: bool = True,
+) -> dict[str, Any]:
+    """편 메타를 기본값이 채워진 dict 로 만든다(base 위에 raw 를 덮어쓴다).
+
+    ``strict=False`` 는 저장된 파일을 읽을 때 쓴다(모르는 값이 편 전체를 막지 않게).
+    """
+    merged: dict[str, Any] = {}
+    if isinstance(base, Mapping):
+        merged.update({key: base[key] for key in EPISODE_META_FIELDS if key in base})
+    if raw is not None:
+        if not isinstance(raw, Mapping):
+            if strict:
+                raise StoryValidationError(f"episode 는 객체여야 합니다: {raw!r}")
+        else:
+            unknown = set(raw) - set(EPISODE_META_FIELDS)
+            if unknown and strict:
+                raise StoryValidationError(f"episode 에 없는 필드입니다: {', '.join(sorted(unknown))}")
+            merged.update({key: raw[key] for key in EPISODE_META_FIELDS if key in raw})
+    reason_raw = merged.get("blocked_reason")
+    reason = str(reason_raw).strip() if reason_raw not in (None, "") else None
+    profile = str(merged.get("profile") or "").strip() or DEFAULT_PROFILE
+    if strict and not re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", profile):
+        raise StoryValidationError(f"프로필 id 로 쓸 수 없는 값입니다: {profile!r}")
+    status_raw = merged.get("status")
+    step_raw = merged.get("step")
+    return {
+        "status": (
+            EPISODE_STATUS_DEFAULT
+            if status_raw in (None, "")
+            else normalize_episode_status(status_raw, strict=strict)
+        ),
+        "step": (EPISODE_STEP_DEFAULT if step_raw in (None, "") else normalize_episode_step(step_raw, strict=strict)),
+        "blocked_reason": reason or None,
+        "profile": profile,
+    }
+
+
+def episode_meta(story: Mapping[str, Any]) -> dict[str, Any]:
+    """``story.json`` 에서 편 메타를 꺼낸다(없거나 예전 형식이면 기본값)."""
+    meta = story.get("meta") if isinstance(story, Mapping) else None
+    control = (meta or {}).get(CONTROL_ROOM_NAMESPACE) if isinstance(meta, Mapping) else None
+    raw = (control or {}).get(EPISODE_META_KEY) if isinstance(control, Mapping) else None
+    return normalize_episode_meta(raw, strict=False)
+
+
+# ---------------------------------------------------------------------------
+# 사용 소재(중복 필터)
+# ---------------------------------------------------------------------------
+def normalize_asset_url(value: Any) -> str:
+    """소재 URL 정규화 — 소문자 scheme/host, fragment 제거, 끝 슬래시 제거(``models`` 와 같은 규칙)."""
+    text = str(value or "").strip().split("#", 1)[0]
+    if not text:
+        return ""
+    match = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/?#]*)(.*)$", text)
+    if match:
+        text = f"{match.group(1).lower()}://{match.group(2).lower()}{match.group(3)}"
+    return text.rstrip("/")
+
+
+def asset_key(*, url: Any = "", asset_hash: Any = "", path: Any = "") -> str:
+    """소재 식별자(``url:`` > ``sha256:`` > ``path:``). ``models.asset_key`` 와 같은 규칙."""
+    normalized = normalize_asset_url(url)
+    if normalized:
+        return f"url:{normalized}"
+    digest = str(asset_hash or "").strip().lower()
+    if digest.startswith("sha256:"):
+        digest = digest[len("sha256:") :].strip()
+    if digest:
+        return f"sha256:{digest}"
+    text = str(path or "").strip().replace("\\", "/")
+    if text:
+        return f"path:{text}"
+    raise StoryValidationError("소재는 url / asset_hash / path 중 하나가 있어야 식별할 수 있습니다.")
+
+
+def normalize_asset_ref(raw: Any, *, source: str = "", scene_id: str = "") -> dict[str, Any]:
+    """소재 하나를 ``used_assets.json`` 항목(``{key, url, asset_hash, path, label, ...}``)으로.
+
+    문자열은 URL 로 본다. 키가 계산되므로 같은 소재를 두 번 보내도 같은 항목이 된다.
+    """
+    if isinstance(raw, str):
+        text = raw.strip()
+        raw = {"asset_hash": text} if text.lower().startswith("sha256:") else {"url": text}
+    if not isinstance(raw, Mapping):
+        raise StoryValidationError(f"소재는 문자열 또는 객체여야 합니다: {raw!r}")
+    url = normalize_asset_url(raw.get("url") or raw.get("href") or "")
+    asset_hash = str(raw.get("asset_hash") or raw.get("sha256") or raw.get("hash") or "").strip().lower()
+    if asset_hash.startswith("sha256:"):
+        asset_hash = asset_hash[len("sha256:") :].strip()
+    path = str(raw.get("path") or raw.get("file") or "").strip().replace("\\", "/")
+    key = str(raw.get("key") or "").strip() or asset_key(url=url, asset_hash=asset_hash, path=path)
+    entry: dict[str, Any] = {"key": key}
+    if url:
+        entry["url"] = url
+    if asset_hash:
+        entry["asset_hash"] = asset_hash
+    if path:
+        entry["path"] = path
+    label = str(raw.get("label") or raw.get("title") or "").strip()
+    if label:
+        entry["label"] = label[:200]
+    source_text = str(raw.get("source") or source or "").strip()
+    if source_text:
+        entry["source"] = source_text[:80]
+    scene = str(raw.get("scene_id") or scene_id or "").strip()
+    if scene:
+        entry["scene_id"] = scene[:64]
+    used_at = str(raw.get("used_at") or "").strip()
+    if used_at:
+        entry["used_at"] = used_at
+    return entry
+
+
+def normalize_asset_refs(raw: Any, *, source: str = "", scene_id: str = "") -> list[dict[str, Any]]:
+    """소재 목록 정규화(순서 유지, 같은 키는 처음 것만)."""
+    if raw is None:
+        return []
+    if isinstance(raw, Mapping) or isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        raise StoryValidationError("assets 는 배열이어야 합니다.")
+    seen: set[str] = set()
+    entries: list[dict[str, Any]] = []
+    for item in raw:
+        entry = normalize_asset_ref(item, source=source, scene_id=scene_id)
+        if entry["key"] in seen:
+            continue
+        seen.add(entry["key"])
+        entries.append(entry)
+    return entries
 
 
 def resolve_text(value: Any, lang: str, default: str = "") -> str:

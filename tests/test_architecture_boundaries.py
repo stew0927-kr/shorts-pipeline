@@ -10,6 +10,8 @@ import ast
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # 단독 실행(pytest 말고 python tests/...)도 지원
     sys.path.insert(0, str(ROOT))
@@ -20,11 +22,26 @@ ARCH_DOC = ROOT / "docs" / "ARCHITECTURE.md"
 CONCRETE_ENGINE_TOKENS = (
     "edge_tts_provider",
     "silent_provider",
+    "cached_sentence_tts",
     "simple_card_renderer",
     "papercraft_adapter",
     "ffmpeg_composer",
     "rule_planner",
     "openai_compatible_planner",
+)
+
+#: ``src/server`` 가 모듈 import 시점에 끌어오면 안 되는 파이프라인 층.
+#: (서버만 있는 배포에서 API 가 떠야 하므로 파이프라인은 함수 안에서 지연 import 한다.)
+PIPELINE_PACKAGES = (
+    "src.models",
+    "src.pipeline",
+    "src.profile",
+    "src.providers",
+    "src.planner",
+    "src.composer",
+    "src.subtitles",
+    "src.media",
+    "src.cli",
 )
 
 
@@ -51,6 +68,19 @@ def _runtime_imports(path: Path) -> list[tuple[int, str]]:
     ast.fix_missing_locations(tree)
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            found.append((node.level or 0, node.module or ""))
+        elif isinstance(node, ast.Import):
+            found.extend((0, alias.name) for alias in node.names)
+    return found
+
+
+def _module_level_imports(path: Path) -> list[tuple[int, str]]:
+    """파일 최상단(함수 밖)의 import 만. 지연 import 는 경계 위반이 아니다."""
+    tree = _DropTypeChecking().visit(ast.parse(path.read_text(encoding="utf-8")))
+    ast.fix_missing_locations(tree)
+    found: list[tuple[int, str]] = []
+    for node in tree.body:  # type: ignore[attr-defined] - Module
         if isinstance(node, ast.ImportFrom):
             found.append((node.level or 0, node.module or ""))
         elif isinstance(node, ast.Import):
@@ -137,6 +167,95 @@ def test_server_normalization_matches_models() -> None:
         assert schema.slugify(value) == models.slugify(value)
     assert schema.SCENE_KNOWN_KEYS == models.SCENE_KNOWN_KEYS
     assert schema.DEFAULT_LANG == models.DEFAULT_LANG
+
+
+def test_server_mirrors_episode_rules() -> None:
+    """편 상태·단계 규칙이 models(계약)와 schema(서버)에서 같은지."""
+    from src import models
+    from src.server import schema
+
+    assert schema.EPISODE_STATUSES == models.EPISODE_STATUSES
+    assert schema.EPISODE_STATUS_DEFAULT == models.EPISODE_STATUS_DEFAULT
+    assert schema.EPISODE_STATUS_LABELS == models.EPISODE_STATUS_LABELS
+    assert schema.EPISODE_STEPS == models.EPISODE_STEPS
+    assert schema.EPISODE_STEP_DEFAULT == models.EPISODE_STEP_DEFAULT
+    assert schema.EPISODE_STEP_LABELS == models.EPISODE_STEP_LABELS
+    assert schema.EPISODE_META_FIELDS == models.EPISODE_META_FIELDS
+    assert schema.DEFAULT_PROFILE == models.DEFAULT_PROFILE
+
+    for value in ("in_progress", "DONE", " blocked ", "trash", "waiting", None, ""):
+        assert schema.normalize_episode_status(value) == models.normalize_episode_status(value)
+    for value in (1, "3", 3.0, 6, 7, 0, None, "x"):
+        assert schema.normalize_episode_step(value) == models.normalize_episode_step(value)
+
+    # 계약(EpisodeMeta)과 서버 dict 규칙이 같은 값을 내는지
+    for raw in (
+        None,
+        {},
+        {"status": "blocked", "step": "4", "blocked_reason": "  AI 한도 소진  ", "profile": "product_promo"},
+        {"status": "DONE", "step": 6},
+        {"status": "waiting", "step": 0},
+    ):
+        assert models.EpisodeMeta.coerce(raw).to_dict() == schema.normalize_episode_meta(raw, strict=False)
+
+
+def test_server_mirrors_asset_key_rules() -> None:
+    """사용 소재 식별 키가 두 벌(계약/서버)에서 같은 결과를 내는지."""
+    from src import models
+    from src.server import schema
+
+    samples = [
+        {"url": "https://Example.com/clip-1.mp4#t=3"},
+        {"url": "http://A.COM/path/"},
+        {"asset_hash": "sha256:ABCDEF"},
+        {"asset_hash": "deadBEEF"},
+        {"path": "C:\\media\\cut 1.png"},
+        {"path": "assets/x.png"},
+    ]
+    for kwargs in samples:
+        assert schema.asset_key(**kwargs) == models.asset_key(**kwargs), kwargs
+
+    for raw in ("https://a.com/1.jpg", "sha256:FF", {"url": "https://a.com/2.jpg"}, {"path": "a\\b.png"}):
+        assert schema.normalize_asset_ref(raw)["key"] == models.AssetRef.from_dict(raw).key
+
+    for function in (models.asset_key, schema.asset_key):
+        with pytest.raises(ValueError):
+            function()
+
+
+def test_server_modules_stay_pipeline_free_at_import_time() -> None:
+    """서버 패키지는 파이프라인 층을 함수 안에서만 import 한다(서버만 있는 배포 보호)."""
+    offenders: dict[str, list[str]] = {}
+    for path in sorted((ROOT / "src" / "server").glob("*.py")):
+        bad = [
+            module
+            for level, module in _module_level_imports(path)
+            if level == 0 and module.startswith(PIPELINE_PACKAGES)
+        ]
+        if bad:
+            offenders[path.name] = bad
+    assert not offenders, f"src/server 모듈이 import 시점에 파이프라인을 끌어옵니다: {offenders}"
+
+
+def test_planner_hooks_depend_only_on_contracts() -> None:
+    """후킹 칩은 계약(models)만 보고 동작한다(엔진·서버·오케스트레이션을 모른다)."""
+    imports = _runtime_imports(ROOT / "src" / "planner" / "hooks.py")
+    forbidden = ("providers", "server", "pipeline", "composer", "mcp_bridge")
+    offenders = [module for _, module in imports if any(token in module for token in forbidden)]
+    assert not offenders, f"src/planner/hooks.py 가 금지된 층을 import 합니다: {offenders}"
+    assert (ROOT / "src" / "planner" / "hooks.py").is_file()
+
+
+def test_cached_sentence_tts_is_an_adapter_not_an_orchestrator() -> None:
+    """문장 캐시 TTS 는 TTSProvider 어댑터이고, 파이프라인/서버를 모른다."""
+    from src.providers.tts import PROVIDERS
+    from src.providers.tts.base import TTSProvider
+
+    provider = PROVIDERS["cached_sentence"]
+    assert issubclass(provider, TTSProvider)
+    imports = _runtime_imports(ROOT / "src" / "providers" / "tts" / "cached_sentence_tts.py")
+    offenders = [module for _, module in imports if "pipeline" in module or "server" in module]
+    assert not offenders, f"cached_sentence_tts 가 상위 층을 import 합니다: {offenders}"
 
 
 def test_architecture_doc_lists_every_module() -> None:

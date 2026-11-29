@@ -1,0 +1,378 @@
+"""편(Episode) 상태 · 사용 소재 중복 필터 · 문장 TTS 동기화 · 후킹 칩 API 테스트.
+
+    python -m pytest tests/test_episode_api.py -q
+
+전부 오프라인이다(TTS inner 는 ``silent``). 기존 ``tests/test_server_smoke.py`` 위에
+Phase 1 의 새 계약(편 상태·타임코드·후킹 칩·프로필 선택)을 덧붙인다.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from src.server.app import create_app  # noqa: E402
+from src.server.store import ProjectStore  # noqa: E402
+
+SCENES = [
+    {"narration": "밤이 내려왔습니다. 공원이 조용합니다.", "heading": "밤"},
+    {"narration": "다음에 또 오겠습니다.", "duration_hint_s": 6},
+]
+
+
+@pytest.fixture()
+def store(tmp_path: Path) -> ProjectStore:
+    return ProjectStore(tmp_path / "projects")
+
+
+@pytest.fixture()
+def client(store: ProjectStore, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("SHORTS_RENDER_MODE", "mock")
+    with TestClient(create_app(store=store)) as test_client:
+        yield test_client
+
+
+def _create(client: TestClient, **overrides) -> dict:
+    payload = {"id": "promo-demo", "title": {"ko": "보라매 야경", "en": "Park at night"}, "scenes": SCENES}
+    payload.update(overrides)
+    response = client.post("/api/projects", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# ---------------------------------------------------------------------------
+# 편 상태
+# ---------------------------------------------------------------------------
+def test_new_project_gets_default_episode_meta(client: TestClient) -> None:
+    project = _create(client)
+    assert project["status"] == "in_progress"
+    assert project["step"] == 1
+    assert project["blocked_reason"] is None
+    assert project["profile"] == "myth_papercraft"
+    assert project["status_label"] == "진행 중"
+    assert project["step_label"] == "주제·링크"
+    assert project["is_blocked"] is False
+    assert project["episode"] == {
+        "status": "in_progress",
+        "step": 1,
+        "blocked_reason": None,
+        "profile": "myth_papercraft",
+    }
+    assert project["used_assets_path"] == "promo-demo/used_assets.json"
+
+
+def test_episode_patch_keeps_scenes_and_other_fields(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    story_before = json.loads(store.story_path("promo-demo").read_text(encoding="utf-8"))
+
+    response = client.put(
+        "/api/projects/promo-demo/episode",
+        json={"status": "blocked", "step": 3, "blocked_reason": "AI 한도 소진 · 17:00 재개"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["episode"] == {
+        "status": "blocked",
+        "step": 3,
+        "blocked_reason": "AI 한도 소진 · 17:00 재개",
+        "profile": "myth_papercraft",
+    }
+    assert body["project"]["is_blocked"] is True
+    assert body["project"]["step_label"] == "대본·음성"
+
+    story_after = json.loads(store.story_path("promo-demo").read_text(encoding="utf-8"))
+    assert story_after["scenes"] == story_before["scenes"]  # 대본은 그대로
+    assert story_after["meta"]["control_room"]["episode"]["step"] == 3
+
+    # 프로필만 바꾸면 나머지 편 상태는 유지된다
+    moved = client.put("/api/projects/promo-demo/episode", json={"profile": "product_promo"}).json()
+    assert moved["episode"]["profile"] == "product_promo"
+    assert moved["episode"]["status"] == "blocked" and moved["episode"]["step"] == 3
+
+    done = client.put("/api/projects/promo-demo/episode", json={"status": "done"}).json()
+    assert done["episode"]["status"] == "done"
+
+
+def test_episode_accepts_fields_through_normal_put(client: TestClient) -> None:
+    _create(client)
+    response = client.put(
+        "/api/projects/promo-demo",
+        json={"status": "trash", "step": 6, "profile": "product_promo", "title": "보라매 야경 2"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "trash" and body["step"] == 6 and body["profile"] == "product_promo"
+    assert body["title"]["ko"] == "보라매 야경 2"
+
+
+def test_episode_validation_errors(client: TestClient) -> None:
+    _create(client)
+    bad_status = client.put("/api/projects/promo-demo/episode", json={"status": "waiting"})
+    assert bad_status.status_code == 400 and "status" in bad_status.text
+
+    bad_step = client.put("/api/projects/promo-demo/episode", json={"step": 9})
+    assert bad_step.status_code == 400 and "step" in bad_step.text
+
+    unknown = client.put("/api/projects/promo-demo/episode", json={"mood": "night"})
+    assert unknown.status_code == 400 and "없는 필드" in unknown.text
+
+    missing_profile = client.put("/api/projects/promo-demo/episode", json={"profile": "no_such_profile"})
+    assert missing_profile.status_code == 400 and "프로필" in missing_profile.text
+
+    assert client.put("/api/projects/nope/episode", json={"status": "done"}).status_code == 404
+
+
+def test_project_list_filters_by_status_and_profile(client: TestClient) -> None:
+    _create(client, id="one")
+    _create(client, id="two", profile="product_promo", status="blocked", blocked_reason="로그인 필요")
+    _create(client, id="three", status="done")
+
+    assert {item["id"] for item in client.get("/api/projects").json()["projects"]} == {"one", "two", "three"}
+    blocked = client.get("/api/projects", params={"status": "blocked"}).json()
+    assert blocked["count"] == 1 and blocked["projects"][0]["blocked_reason"] == "로그인 필요"
+    promo = client.get("/api/projects", params={"profile": "product_promo"}).json()
+    assert [item["id"] for item in promo["projects"]] == ["two"]
+    either = client.get("/api/projects", params={"status": "done,blocked"}).json()
+    assert sorted(item["id"] for item in either["projects"]) == ["three", "two"]
+
+
+def test_legacy_story_without_episode_block_is_read_with_defaults(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    path = store.story_path("promo-demo")
+    story = json.loads(path.read_text(encoding="utf-8"))
+    story["meta"]["control_room"].pop("episode", None)  # 예전(PR #5 시점) 파일
+    path.write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+
+    project = client.get("/api/projects/promo-demo").json()
+    assert project["status"] == "in_progress" and project["profile"] == "myth_papercraft"
+    updated = client.put("/api/projects/promo-demo/episode", json={"step": 2})
+    assert updated.status_code == 200
+    assert updated.json()["episode"]["step"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 사용 소재(중복 필터)
+# ---------------------------------------------------------------------------
+def test_used_assets_register_list_and_dedupe(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    empty = client.get("/api/projects/promo-demo/assets/used").json()
+    assert empty["count"] == 0 and empty["assets"] == []
+
+    response = client.post(
+        "/api/projects/promo-demo/assets/used",
+        json={
+            "assets": [
+                "https://Example.com/clip-1.mp4#t=3",
+                {"asset_hash": "sha256:ABCDEF", "label": "컷 2", "scene_id": "scene_01"},
+                {"path": "assets\\cut3.png"},
+            ],
+            "source": "media_basket",
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["count"] == 3
+    assert body["added"] == [
+        "url:https://example.com/clip-1.mp4",
+        "sha256:abcdef",
+        "path:assets/cut3.png",
+    ]
+    assert all(item["used_at"] for item in body["assets"])
+    assert body["assets"][2]["source"] == "media_basket"
+    assert body["assets"][1]["scene_id"] == "scene_01"
+
+    again = client.post("/api/projects/promo-demo/assets/used", json={"assets": ["https://example.com/clip-1.mp4/"]}).json()
+    assert again["added"] == [] and again["skipped"] == ["url:https://example.com/clip-1.mp4"]
+    assert again["count"] == 3
+
+    saved = json.loads(store.used_assets_path("promo-demo").read_text(encoding="utf-8"))
+    assert saved["version"] == 1 and saved["count"] == 3
+
+    listed = client.get("/api/projects/promo-demo/assets/used").json()
+    assert listed["count"] == 3 and listed["updated_at"] == body["updated_at"]
+
+
+def test_asset_filter_splits_fresh_and_used(client: TestClient) -> None:
+    _create(client)
+    client.post("/api/projects/promo-demo/assets/used", json={"assets": ["https://a.com/1.jpg"]})
+
+    result = client.post(
+        "/api/projects/promo-demo/assets/filter",
+        json={"assets": ["https://a.com/1.jpg", "https://a.com/2.jpg", {"asset_hash": "sha256:aa"}]},
+    ).json()
+    assert result["counts"] == {"candidates": 3, "fresh": 2, "used": 1}
+    assert [item["key"] for item in result["fresh"]] == ["url:https://a.com/2.jpg", "sha256:aa"]
+    assert result["used"][0]["key"] == "url:https://a.com/1.jpg"
+    assert result["used"][0]["used_at"]
+
+    # 필터는 기록을 바꾸지 않는다
+    assert client.get("/api/projects/promo-demo/assets/used").json()["count"] == 1
+
+
+def test_used_assets_validation_and_404(client: TestClient) -> None:
+    _create(client)
+    assert client.post("/api/projects/promo-demo/assets/used", json={"assets": []}).status_code == 400
+    assert client.post("/api/projects/promo-demo/assets/used", json={"assets": [{"label": "식별자 없음"}]}).status_code == 400
+    assert client.post("/api/projects/nope/assets/used", json={"assets": ["https://a.com/1.jpg"]}).status_code == 404
+    assert client.post("/api/projects/nope/assets/filter", json={"assets": ["https://a.com/1.jpg"]}).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 문장 TTS 동기화
+# ---------------------------------------------------------------------------
+def test_tts_sync_returns_timecodes_and_reuses_cache(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    response = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["project_id"] == "promo-demo"
+    assert body["lang"] == "ko" and body["profile"] == "myth_papercraft"
+    assert body["provider"] == "cached_sentence" and body["inner_provider"] == "silent"
+    assert body["sentence_count"] == 3
+    assert [item["text"] for item in body["sentences"]] == [
+        "밤이 내려왔습니다.",
+        "공원이 조용합니다.",
+        "다음에 또 오겠습니다.",
+    ]
+    assert body["sentences"][0]["start_s"] == 0.0
+    assert body["sentences"][0]["end_s"] == body["sentences"][1]["start_s"]
+    assert body["scene_count"] == 2 and body["episode_step"] == 3
+
+    # 둘째 장면의 duration_hint_s(6초)가 장면 길이/전체 길이에 반영된다
+    scene_two = body["scenes"][1]
+    assert scene_two["hint_duration_s"] == 6 and scene_two["effective_duration_s"] == 6
+    assert body["total_duration_s"] == pytest.approx(scene_two["end_s"] - body["scenes"][0]["start_s"])
+
+    second = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()
+    assert second["cached_sentences"] == 3 and second["synthesized_sentences"] == 0
+    assert second["total_duration_s"] == body["total_duration_s"]
+
+    # 산출물은 프로젝트 폴더 안에 남는다(재생/미리보기용)
+    audio = Path(body["sentences"][0]["audio_path"])
+    assert audio.is_file() and "promo-demo" in str(store.project_dir("promo-demo"))
+    assert (store.project_dir("promo-demo") / "tts_cache" / "index.json").is_file()
+
+
+def test_tts_sync_partial_regeneration_after_edit(client: TestClient) -> None:
+    _create(client)
+    client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"})
+    client.put("/api/projects/promo-demo/scenes/scene_02", json={"narration": "새로 쓴 마지막 문장입니다."})
+
+    body = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()
+    assert body["cached_sentences"] == 2 and body["synthesized_sentences"] == 1
+    assert body["sentences"][-1]["text"] == "새로 쓴 마지막 문장입니다."
+    assert body["sentences"][-1]["cached"] is False
+
+
+def test_tts_sync_respects_overrides(client: TestClient) -> None:
+    _create(client)
+    response = client.post(
+        "/api/projects/promo-demo/tts-sync",
+        json={
+            "inner": "silent",
+            "lang": "en",
+            "scene_durations": {"scene_01": 1.0},
+            "sentences": {"scene_02": ["직접 나눈 첫 문장.", "직접 나눈 둘째 문장."]},
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["lang"] == "en"
+    assert [item["text"] for item in body["scenes"][1]["sentences"]] == ["직접 나눈 첫 문장.", "직접 나눈 둘째 문장."]
+    assert body["scenes"][1]["start_s"] == pytest.approx(max(1.0, body["scenes"][0]["duration_s"]))
+
+
+def test_tts_sync_warns_about_unknown_scene_ids(client: TestClient) -> None:
+    _create(client)
+    body = client.post(
+        "/api/projects/promo-demo/tts-sync",
+        json={"inner": "silent", "scene_durations": {"scene_99": 4}, "sentences": {"scene_99": ["무시"]}},
+    ).json()
+    assert any("scene_99" in warning for warning in body["warnings"])
+
+
+def test_tts_sync_errors(client: TestClient) -> None:
+    _create(client)
+    assert client.post("/api/projects/nope/tts-sync", json={"inner": "silent"}).status_code == 404
+
+    bad_engine = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "no_such_engine"})
+    assert bad_engine.status_code == 502
+    assert bad_engine.json()["engine"] == "no_such_engine"
+
+    bad_engine_profile = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent", "profile": "no_brand"})
+    assert bad_engine_profile.status_code == 400
+
+    bad_speed = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent", "speed": 3.5})
+    assert bad_speed.status_code == 400 and "speed" in bad_speed.text
+
+
+def test_tts_sync_uses_episode_profile_speed(client: TestClient) -> None:
+    _create(client, profile="product_promo")
+    body = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()
+    assert body["profile"] == "product_promo"
+    assert body["speed"] == pytest.approx(1.15)  # product_promo 의 tts_default_speed
+
+
+# ---------------------------------------------------------------------------
+# 후킹 첫 문장 칩
+# ---------------------------------------------------------------------------
+def test_hook_chips_use_project_topic_and_profile_tone(client: TestClient) -> None:
+    _create(client, profile="product_promo")
+    response = client.post("/api/projects/promo-demo/hook-chips", json={})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["topic"] == "보라매 야경"
+    assert body["tone"] == "hooking_promo"  # 프로필 planner_tone
+    assert body["known_tone"] is True and body["source"] == "rule"
+    assert len(body["chips"]) == 3
+    assert body["profile"] == "product_promo"
+    assert all("보라매 야경" in chip["text"] for chip in body["chips"])
+
+
+def test_hook_chips_accept_agent_injected_candidates(client: TestClient) -> None:
+    _create(client)
+    response = client.post(
+        "/api/projects/promo-demo/hook-chips",
+        json={"tone": "epic_story", "candidates": ["에이전트가 쓴 첫 문장 하나.", "둘째 후보"]},
+    )
+    body = response.json()
+    assert body["source"] == "injected"
+    assert [chip["source"] for chip in body["chips"]] == ["injected", "injected", "rule"]
+    assert body["chips"][0]["text"] == "에이전트가 쓴 첫 문장 하나."
+    assert any("규칙 템플릿" in warning for warning in body["warnings"])
+
+
+def test_hook_chips_topic_override_and_errors(client: TestClient) -> None:
+    _create(client)
+    body = client.post("/api/projects/promo-demo/hook-chips", json={"topic": "무선 이어폰", "count": 1}).json()
+    assert len(body["chips"]) == 1 and "무선 이어폰" in body["chips"][0]["text"]
+    assert client.post("/api/projects/nope/hook-chips", json={}).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 프로필 목록
+# ---------------------------------------------------------------------------
+def test_profiles_endpoint_lists_channel_concepts(client: TestClient) -> None:
+    response = client.get("/api/profiles")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["default"] == "myth_papercraft"
+    ids = [item["id"] for item in body["profiles"]]
+    assert {"default", "myth_papercraft", "product_promo"} <= set(ids)
+    promo = next(item for item in body["profiles"] if item["id"] == "product_promo")
+    assert promo["sourcing_mode"] == "media_basket"
+    assert promo["visual_renderer"] == "clip_kenburns"
+    assert promo["planner_tone"] == "hooking_promo"
+    assert promo["tts_default_speed"] == pytest.approx(1.15)
+    assert promo["layout"] == {"top_title_lines": 2, "subtitle_y": 0.46, "blur_original_subtitles": True}
+    assert "hooking_promo" in body["planner_tones"]
+    assert all("error" not in item for item in body["profiles"])
