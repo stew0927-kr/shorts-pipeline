@@ -1,0 +1,151 @@
+"""구조 가드: ``docs/ARCHITECTURE.md`` 의 레이어 규칙이 코드에서 깨지지 않는지 검사한다.
+
+여기서 검사하는 것은 "동작"이 아니라 "경계"다. 구조를 바꿀 때 이 테스트가 깨지면
+문서(ARCHITECTURE.md)와 실제 의존 관계가 어긋났다는 뜻이므로, 둘 중 하나를 함께 고친다.
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:  # 단독 실행(pytest 말고 python tests/...)도 지원
+    sys.path.insert(0, str(ROOT))
+
+ARCH_DOC = ROOT / "docs" / "ARCHITECTURE.md"
+
+#: ``src/pipeline.py`` 가 직접 import 하면 안 되는 구체 엔진 모듈 이름 조각.
+CONCRETE_ENGINE_TOKENS = (
+    "edge_tts_provider",
+    "silent_provider",
+    "simple_card_renderer",
+    "papercraft_adapter",
+    "ffmpeg_composer",
+    "rule_planner",
+    "openai_compatible_planner",
+)
+
+
+class _DropTypeChecking(ast.NodeTransformer):
+    """``if TYPE_CHECKING:`` 블록은 런타임 의존이 아니므로 검사에서 뺀다."""
+
+    @staticmethod
+    def _is_type_checking(test: ast.expr) -> bool:
+        if isinstance(test, ast.Name):
+            return test.id == "TYPE_CHECKING"
+        if isinstance(test, ast.Attribute):
+            return test.attr == "TYPE_CHECKING"
+        return False
+
+    def visit_If(self, node: ast.If) -> ast.AST | None:  # noqa: N802 - AST API 이름
+        if self._is_type_checking(node.test):
+            return None
+        return self.generic_visit(node)
+
+
+def _runtime_imports(path: Path) -> list[tuple[int, str]]:
+    """(상대 import 레벨, 모듈 경로) 목록. TYPE_CHECKING 블록은 제외."""
+    tree = _DropTypeChecking().visit(ast.parse(path.read_text(encoding="utf-8")))
+    ast.fix_missing_locations(tree)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            found.append((node.level or 0, node.module or ""))
+        elif isinstance(node, ast.Import):
+            found.extend((0, alias.name) for alias in node.names)
+    return found
+
+
+def test_models_imports_only_stdlib() -> None:
+    """계약 모듈은 프로젝트 내부를 import 하지 않는다(어느 단계에서든 안전하게 import)."""
+    offenders = [
+        (level, module)
+        for level, module in _runtime_imports(ROOT / "src" / "models.py")
+        if level > 0 or module.startswith("src")
+    ]
+    assert not offenders, f"src/models.py 가 프로젝트 내부 모듈을 import 합니다: {offenders}"
+
+
+def test_pipeline_does_not_import_concrete_engines() -> None:
+    """오케스트레이션은 인터페이스·레지스트리만 알고, 구체 엔진은 이름으로 만든다."""
+    imports = _runtime_imports(ROOT / "src" / "pipeline.py")
+    offenders = [
+        module for _, module in imports if any(token in module for token in CONCRETE_ENGINE_TOKENS)
+    ]
+    assert not offenders, f"src/pipeline.py 가 구체 엔진을 직접 import 합니다: {offenders}"
+
+
+def test_pipeline_uses_registries_for_engines() -> None:
+    """엔진은 반드시 create_* 레지스트리를 지나서 만든다(새 엔진이 코드 수정 없이 붙도록)."""
+    source = (ROOT / "src" / "pipeline.py").read_text(encoding="utf-8")
+    for factory in ("create_tts(", "create_renderer(", "create_composer("):
+        assert factory in source, f"src/pipeline.py 가 {factory} 를 쓰지 않습니다"
+
+
+def test_render_contract_has_single_source() -> None:
+    """렌더 단계 계약은 models 한곳에서만 정의되고, 공급자 패키지는 재수출만 한다."""
+    from src.models import ComposeArtifacts, RenderRequest, SceneRender
+    from src.providers.renderer.base import (
+        RenderRequest as BaseRenderRequest,
+        SceneRender as BaseSceneRender,
+    )
+    from src.composer.base import Composer
+
+    assert BaseRenderRequest is RenderRequest
+    assert BaseSceneRender is SceneRender
+    assert RenderRequest.__module__ == "src.models"
+    assert SceneRender.__module__ == "src.models"
+    assert ComposeArtifacts.__module__ == "src.models"
+    assert Composer.__abstractmethods__ == frozenset({"compose"})
+
+
+def test_engine_registries_are_wired() -> None:
+    """레지스트리의 모든 항목이 올바른 인터페이스를 따르고 이름이 일치한다."""
+    from src.composer import COMPOSERS
+    from src.composer.base import Composer
+    from src.planner import PLANNERS
+    from src.planner.contract import PlannerProvider
+    from src.providers.renderer import RENDERERS
+    from src.providers.renderer.base import VisualRenderer
+    from src.providers.tts import PROVIDERS
+    from src.providers.tts.base import TTSProvider
+
+    registries = {
+        "tts": (PROVIDERS, TTSProvider),
+        "renderer": (RENDERERS, VisualRenderer),
+        "composer": (COMPOSERS, Composer),
+        "planner": (PLANNERS, PlannerProvider),
+    }
+    for label, (registry, base) in registries.items():
+        assert registry, f"{label} 레지스트리가 비어 있습니다"
+        for name, cls in registry.items():
+            assert issubclass(cls, base), f"{label}:{name} 가 {base.__name__} 를 상속하지 않습니다"
+            assert cls.name == name, f"{label}:{name} 의 name 속성이 {cls.name!r} 입니다"
+            assert not getattr(cls, "__abstractmethods__", frozenset()), f"{label}:{name} 가 추상 메서드를 남겼습니다"
+
+
+def test_server_normalization_matches_models() -> None:
+    """서버(파이프라인 없이 뜨는 층)와 계약의 규칙이 어긋나지 않는지 확인한다."""
+    from src import models
+    from src.server import schema
+
+    for code in ("ko_KR", "KO-kr", "en", "", None):
+        assert schema.normalize_lang(code) == models.normalize_lang(code)
+    for value in ("A Record: Wet!", "", "제우스의 예언", "  spaces  and_underscores "):
+        assert schema.slugify(value) == models.slugify(value)
+    assert schema.SCENE_KNOWN_KEYS == models.SCENE_KNOWN_KEYS
+    assert schema.DEFAULT_LANG == models.DEFAULT_LANG
+
+
+def test_architecture_doc_lists_every_module() -> None:
+    """구조 문서가 모든 모듈을 나열한다(새 파일을 만들면 지도를 같이 고친다)."""
+    assert ARCH_DOC.is_file(), "docs/ARCHITECTURE.md 가 없습니다"
+    doc = ARCH_DOC.read_text(encoding="utf-8")
+    missing = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / "src").rglob("*.py"))
+        if "__pycache__" not in path.parts and path.relative_to(ROOT).as_posix() not in doc
+    ]
+    assert not missing, f"docs/ARCHITECTURE.md 에 빠진 모듈: {missing}"

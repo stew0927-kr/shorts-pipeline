@@ -11,6 +11,11 @@
     * 파이프라인이 모르는 씬 키(확장 필드)는 그대로 보존한다.
 
 검증 실패는 ``StoryValidationError`` 로 올리고, API 계층이 400 으로 변환한다.
+
+검증은 API 계층에 맞춘 **엄격한** 판정(길이 제한, id 허용 문자 등)이고, 규칙 자체
+(언어 정규화·slug·씬 예약 키)는 ``src.models`` 와 같아야 한다. 서버는 파이프라인 패키지
+없이도 떠야 해서(다른 브랜치에 서버만 있는 경우) models 를 import 하지 않는다 대신,
+두 규칙이 어긋나지 않는지를 ``tests/test_architecture_boundaries.py`` 가 확인한다.
 """
 
 from __future__ import annotations
@@ -25,7 +30,9 @@ MAX_TEXT_LEN = 4000
 #: 프로젝트 폴더 이름으로 쓸 수 있는 id (경로 탈출 방지를 위해 ASCII 만 허용)
 PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
-#: 씬 확장 필드로 넘기면 안 되는 예약 키
+#: 씬 확장 필드로 넘기면 안 되는 예약 키. ``src.models.SCENE_KNOWN_KEYS`` 와 같은 목록이며,
+#: 두 벌이 어긋나지 않는지는 ``tests/test_architecture_boundaries.py`` 가 검사한다.
+#: (서버는 파이프라인 패키지 없이도 떠야 해서 models 를 import 하지 않는다.)
 SCENE_KNOWN_KEYS = {
     "id",
     "narration",
@@ -45,7 +52,7 @@ class StoryValidationError(ValueError):
 
 
 def slugify(value: Any) -> str:
-    """제목 -> 슬러그. 한글은 유지하고 공백/기호만 정리한다(파이프라인과 같은 규칙)."""
+    """제목 -> 슬러그. 한글은 유지하고 공백/기호만 정리한다(``src.models.slugify`` 와 같은 규칙)."""
     text = str(value or "").strip().lower()
     text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
     text = re.sub(r"[\s_]+", "-", text).strip("-")
@@ -80,13 +87,13 @@ def project_id_from(value: Any, default_lang: str = DEFAULT_LANG) -> str:
     return f"shorts-{uuid.uuid4().hex[:8]}"
 
 
+def normalize_lang(code: Any) -> str:
+    """``ko_KR`` / ``KO-kr`` -> ``ko-kr`` (``src.models.normalize_lang`` 과 같은 규칙)."""
+    return str(code or "").strip().replace("_", "-").lower()
+
+
 def is_valid_project_id(value: str) -> bool:
     return bool(PROJECT_ID_RE.match(str(value or "")))
-
-
-def normalize_lang(code: Any) -> str:
-    """``ko_KR`` / ``KO-kr`` -> ``ko-kr``."""
-    return str(code or "").strip().replace("_", "-").lower()
 
 
 def resolve_text(value: Any, lang: str, default: str = "") -> str:

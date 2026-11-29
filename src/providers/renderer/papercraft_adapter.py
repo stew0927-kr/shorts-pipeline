@@ -24,12 +24,13 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...media import MediaError
-from ...models import SceneRender
-from .base import RendererError, RenderRequest, VisualRenderer
+from ...models import RenderRequest, SceneRender
+from .base import RendererError, VisualRenderer
 from .simple_card_renderer import SimpleCardRenderer
 
 MANIFEST_NAME = "shorts_scene.json"
@@ -147,22 +148,23 @@ class PapercraftAdapter(VisualRenderer):
 
     # ---------------------------------------------------------------- 렌더
     def render(self, req: RenderRequest) -> SceneRender:
+        """papercraft capture 로 장면을 만들고, 실패하면 ``fallback`` 렌더러로 대신 그린다.
+
+        폴백 사실은 ``SceneRender.requested_renderer`` / ``fallback_reason`` 에 남긴다.
+        ``meta`` 의 ``fallback`` / ``papercraft_error`` 키는 기존 외부 소비자를 위해 유지한다.
+        """
         ok, reason = self.available()
         if not ok:
-            if self.fallback_name and self.fallback_name not in {"none", "off"}:
-                fallback = self._fallback()
-                result = fallback.render(req)
-                result.meta = {**result.meta, "papercraft_unavailable": reason, "fallback": fallback.name}
-                return result
+            fallback = self._fallback_or_none()
+            if fallback is not None:
+                return self._as_fallback(fallback, req, reason, unavailable=True)
             raise RendererError(reason)
         try:
             outputs = self._capture(req)
         except (RendererError, MediaError) as exc:
-            if self.fallback_name and self.fallback_name not in {"none", "off"}:
-                fallback = self._fallback()
-                result = fallback.render(req)
-                result.meta = {**result.meta, "papercraft_error": str(exc), "fallback": fallback.name}
-                return result
+            fallback = self._fallback_or_none()
+            if fallback is not None:
+                return self._as_fallback(fallback, req, str(exc), unavailable=False)
             raise
         clip = outputs.get("scene")
         still = outputs.get("still")
@@ -181,7 +183,7 @@ class PapercraftAdapter(VisualRenderer):
         )
 
     def render_still(self, req: RenderRequest) -> Path:
-        render = self.render(RenderRequest(**{**req.__dict__, "make_clip": False}))
+        render = self.render(replace(req, make_clip=False))
         if not render.still_path:
             raise RendererError("papercraft 가 스틸을 만들지 못했습니다.")
         return render.still_path
@@ -191,6 +193,31 @@ class PapercraftAdapter(VisualRenderer):
         if not render.clip_path:
             raise RendererError("papercraft 가 클립을 만들지 못했습니다.")
         return render.clip_path
+
+    def _as_fallback(
+        self,
+        fallback: VisualRenderer,
+        req: RenderRequest,
+        reason: str,
+        *,
+        unavailable: bool,
+    ) -> SceneRender:
+        """대신 쓸 렌더러로 그리고, 폴백 사실을 계약 필드에 남긴다."""
+        result = fallback.render(req)
+        result.requested_renderer = self.name
+        result.fallback_reason = reason
+        result.meta = {
+            **result.meta,
+            "fallback": fallback.name,
+            "fallback_reason": reason,
+            "papercraft_unavailable" if unavailable else "papercraft_error": reason,
+        }
+        return result
+
+    def _fallback_or_none(self) -> VisualRenderer | None:
+        if self.fallback_name and self.fallback_name not in {"none", "off"}:
+            return self._fallback()
+        return None
 
     def _fallback(self) -> VisualRenderer:
         if self.fallback_name in {"simple_card", "card", "simple"}:
@@ -247,7 +274,7 @@ class PapercraftAdapter(VisualRenderer):
 
     @staticmethod
     def _extract_still(clip: Path, req: RenderRequest) -> Path | None:
-        from ...media import ffmpeg_path, run_ffmpeg
+        from ...media import run_ffmpeg
 
         out = req.out_path(".png")
         try:

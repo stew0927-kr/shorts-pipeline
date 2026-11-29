@@ -1,11 +1,36 @@
-"""공통 중간 규격(intermediate representation).
+"""공통 중간 규격(intermediate representation)과 단계 사이 계약.
 
-이 모듈은 파이프라인의 모든 단계가 공유하는 데이터 계약만 담는다.
-TTS 공급자, 비주얼 렌더러, FFmpeg 합성기는 모두 여기의 객체를 받고 돌려준다.
-따라서 새 공급자나 새 렌더러를 붙일 때 이 파일만 지키면 나머지는 그대로 쓸 수 있다.
+이 모듈은 파이프라인의 모든 단계가 공유하는 데이터 계약만 담는다. TTS 공급자,
+비주얼 렌더러, FFmpeg 합성기는 모두 여기의 객체를 받고 돌려준다. 따라서 새 공급자나
+새 렌더러를 붙일 때 이 파일의 규격만 지키면 나머지 단계는 그대로 쓸 수 있다.
 
-    StoryScript ──(언어별)──> 장면 텍스트 ──TTS──> NarrationTrack
-                                      └──Renderer──> SceneRender ──Composer──> output_{lang}.mp4
+흐름
+    StoryScript ──(언어별)──> SceneSpec ──TTS──> NarrationTrack
+                                    └──Renderer──> SceneRender ──Composer──> output_{lang}.mp4
+
+계약 지도(만드는 곳 -> 쓰는 곳)
+    LocalizedText      대본 JSON / 플래너        -> 모든 단계
+    SceneSpec          StoryScript               -> pipeline, TTS 공급자, renderer, server
+    StoryScript        대본 JSON / 플래너        -> pipeline, cli, server, mcp_bridge
+    RenderRequest      pipeline                   -> VisualRenderer 구현체
+    WordTiming         TTS 공급자                 -> subtitles
+    NarrationTrack     TTS 공급자                 -> pipeline, composer
+    SubtitleCue        subtitles                  -> composer(.ass), BuildResult
+    SceneRender        VisualRenderer             -> composer, BuildResult, server
+    ComposeArtifacts   Composer                   -> pipeline(-> BuildResult)
+    BuildResult        pipeline                   -> cli, server.jobs
+
+의존 규칙
+    * 이 모듈은 표준 라이브러리만 import 한다(프로젝트 내부 모듈을 import 하지 않는다).
+      그래야 어느 단계에서도 안전하게 import 할 수 있고, 순환 import 가 생기지 않는다.
+    * 타입 힌트만 필요한 ``Profile`` 같은 객체는 ``TYPE_CHECKING`` 으로 가져와
+      런타임 의존을 만들지 않는다(``RenderRequest.from_profile`` 참고).
+    * 단계별 인터페이스(추상 클래스)는 각 공급자 패키지에 두고, 여기에는 "주고받는 값"만 둔다.
+      - ``providers/tts/base.py``      → TTSProvider
+      - ``providers/renderer/base.py`` → VisualRenderer
+      - ``planner/contract.py``        → PlannerProvider
+
+더 자세한 구조 지도는 ``docs/ARCHITECTURE.md`` 참고.
 """
 
 from __future__ import annotations
@@ -14,7 +39,10 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Iterator, Mapping
+
+if TYPE_CHECKING:  # 런타임 의존 없이 타입만 빌린다(순환 import 방지).
+    from .profile import Profile
 
 DEFAULT_LANG = "ko"
 
@@ -217,7 +245,7 @@ class SceneSpec:
         duration_hint = float(hint) if hint not in (None, "") else None
         if duration_hint is not None and duration_hint <= 0:
             raise ScriptError(f"scene '{scene_id}' 의 duration_hint_s 는 0보다 커야 합니다.")
-        extras = {k: v for k, v in raw.items() if k not in _SCENE_KNOWN_KEYS}
+        extras = {k: v for k, v in raw.items() if k not in SCENE_KNOWN_KEYS}
         return cls(
             id=scene_id,
             narration=narration,
@@ -258,7 +286,9 @@ class SceneSpec:
         return data
 
 
-_SCENE_KNOWN_KEYS = {
+#: SceneSpec 이 직접 소비하는 키. 이 밖의 키는 ``SceneSpec.extras`` 로 보존된다.
+#: (서버가 대본을 정규화할 때도 같은 목록을 써야 확장 필드를 잃지 않는다.)
+SCENE_KNOWN_KEYS = {
     "id",
     "narration",
     "heading",
@@ -298,7 +328,7 @@ class StoryScript:
                 raise ScriptError(f"씬 id 가 중복됩니다: {scene.id}")
             seen.add(scene.id)
 
-        slug = str(raw.get("slug") or _slugify(raw.get("title") or "shorts")).strip()
+        slug = str(raw.get("slug") or slugify(raw.get("title") or "shorts")).strip()
         title = LocalizedText.coerce(raw.get("title") or slug)
         default_lang = normalize_lang(str(raw.get("default_lang") or DEFAULT_LANG)) or DEFAULT_LANG
         if default_lang not in title:
@@ -393,6 +423,79 @@ class StoryScript:
 
 
 @dataclass
+class RenderRequest:
+    """렌더러에게 넘기는 한 장면의 모든 재료(파이프라인 -> 렌더러 계약).
+
+    ``VisualRenderer.render_still`` / ``render_clip`` 은 이 객체만 보고 그림을 만든다.
+    프로필 값은 ``from_profile`` 에서 이미 풀어 담기므로, 렌더러는 프로필 구조를 몰라도 된다.
+    """
+
+    scene: SceneSpec
+    lang: str
+    duration_s: float
+    out_dir: Path
+    size: tuple[int, int] = (1080, 1920)
+    fps: int = 30
+    palette: dict[str, str] = field(default_factory=dict)
+    script_title: str = ""
+    index: int = 0
+    total: int = 1
+    make_clip: bool = True
+    subtitle_text: str = ""
+    fallback_lang: str = "ko"
+    options: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def width(self) -> int:
+        return self.size[0]
+
+    @property
+    def height(self) -> int:
+        return self.size[1]
+
+    @property
+    def slug(self) -> str:
+        return f"{self.index + 1:02d}_{self.scene.id}"
+
+    def out_path(self, suffix: str) -> Path:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        return self.out_dir / f"{self.slug}_{self.lang}{suffix}"
+
+    @classmethod
+    def from_profile(
+        cls,
+        scene: SceneSpec,
+        lang: str,
+        duration_s: float,
+        out_dir: Path,
+        profile: "Profile",
+        *,
+        script_title: str = "",
+        index: int = 0,
+        total: int = 1,
+        make_clip: bool = True,
+        subtitle_text: str = "",
+    ) -> "RenderRequest":
+        """프로필에서 렌더러가 필요한 값만 펼쳐 담는다(렌더러는 프로필을 import 하지 않는다)."""
+        return cls(
+            scene=scene,
+            lang=lang,
+            duration_s=duration_s,
+            out_dir=out_dir,
+            size=profile.size,
+            fps=profile.video.fps,
+            palette=profile.palette_with_defaults(),
+            script_title=script_title,
+            index=index,
+            total=total,
+            make_clip=make_clip,
+            subtitle_text=subtitle_text,
+            fallback_lang=profile.default_lang,
+            options=dict(profile.renderer.options),
+        )
+
+
+@dataclass
 class SceneRender:
     """한 장면의 비주얼 산출물. 클립이 있으면 클립을, 없으면 스틸을 영상 소스로 쓴다."""
 
@@ -403,6 +506,8 @@ class SceneRender:
     clip_path: Path | None = None
     renderer: str = ""
     meta: dict[str, Any] = field(default_factory=dict)
+    requested_renderer: str = ""  #: 폴백이 일어났을 때, 원래 프로필이 요청한 렌더러
+    fallback_reason: str = ""  #: 왜 폴백했는지(사람이 읽는 문장)
 
     @property
     def video_source(self) -> Path:
@@ -416,8 +521,12 @@ class SceneRender:
     def is_still(self) -> bool:
         return not (self.clip_path and Path(self.clip_path).exists())
 
+    @property
+    def used_fallback(self) -> bool:
+        return bool(self.requested_renderer)
+
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "scene_id": self.scene_id,
             "lang": self.lang,
             "duration_s": round(self.duration_s, 3),
@@ -425,6 +534,31 @@ class SceneRender:
             "clip_path": str(self.clip_path) if self.clip_path else None,
             "renderer": self.renderer,
             "meta": self.meta,
+        }
+        if self.requested_renderer:
+            data["requested_renderer"] = self.requested_renderer
+            data["fallback_reason"] = self.fallback_reason
+        return data
+
+
+@dataclass
+class ComposeArtifacts:
+    """합성기가 돌려주는 산출물 경로 묶음(합성기 -> 파이프라인 계약).
+
+    ``output_path`` 만 필수고, 자막/나레이션/믹스 파일은 합성기가 만들었을 때만 채운다.
+    """
+
+    output_path: Path
+    subtitle_path: Path | None = None
+    narration_path: Path | None = None
+    mix_path: Path | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "output_path": str(self.output_path),
+            "subtitle_path": str(self.subtitle_path) if self.subtitle_path else None,
+            "narration_path": str(self.narration_path) if self.narration_path else None,
+            "mix_path": str(self.mix_path) if self.mix_path else None,
         }
 
 
@@ -460,8 +594,12 @@ class BuildResult:
         }
 
 
-def _slugify(value: Any) -> str:
+def slugify(value: Any, fallback: str = "shorts") -> str:
+    """제목/아이디어를 파일·폴더 이름에 쓸 수 있는 slug 로(한글은 유지).
+
+    서버(``src.server.schema``)도 같은 규칙을 쓰도록 공개한다(규칙이 두 벌이면 어긋난다).
+    """
     text = str(value).strip().lower()
     text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
     text = re.sub(r"[\s_]+", "-", text).strip("-")
-    return text or "shorts"
+    return text or fallback

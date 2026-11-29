@@ -16,13 +16,20 @@
 
 계획서의 camera/lighting/papercraft_elements 는 렌더러가 그대로 쓰고, palette 는
 presets/myth_palettes.yaml 의 값을 복사해 담는다(계획서 하나로 재현 가능).
+
+모듈 지도
+    contract.py   계획서 스키마·기본값·PlannerProvider 인터페이스
+    text.py       언어/slug/발화 길이/제목 등 순수 유틸
+    direction.py  카메라·조명·종이 레이어 합성
+    plan.py       finalize_plan / validate_plan
+    base.py       위 모듈들을 모아 둔 하위 음영 창구(기존 import 경로 유지)
 """
 
 from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from .base import (
+from .contract import (
     DEFAULT_SCENE_COUNT,
     MAX_SCENES,
     MIN_SCENES,
@@ -30,10 +37,6 @@ from .base import (
     PlanError,
     PlannerConfigError,
     PlannerProvider,
-    estimate_speech_s,
-    finalize_plan,
-    normalize_languages,
-    validate_plan,
 )
 from .openai_compatible_planner import OpenAICompatiblePlanner
 from .palette import (
@@ -45,7 +48,9 @@ from .palette import (
     palette_names,
     resolve_palette,
 )
+from .plan import finalize_plan, validate_plan
 from .rule_planner import RulePlanner
+from .text import estimate_speech_s, normalize_languages
 
 #: 이름 -> 플래너 클래스. 새 공급자는 여기에 한 줄 추가하면 CLI/스케줄러가 바로 쓴다.
 PLANNERS: dict[str, type[PlannerProvider]] = {

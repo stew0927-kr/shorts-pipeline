@@ -14,6 +14,20 @@
 외부 API 없이도 동작하고(`rule`), 키만 넣으면 LLM 으로 바꿀 수 있다(`openai`).
 두 플래너의 출력 규격이 같아서 뒤 단계(렌더러·TTS·BGM·합성기)는 플래너를 몰라도 된다.
 
+## 모듈 구성
+
+| 파일 | 책임 |
+| --- | --- |
+| `contract.py` | 계획서 스키마 상수(5~6컷, 32/38초, 비트별 카메라/가중치), `PlanError`, `PlannerProvider` 인터페이스 |
+| `text.py` | 언어 코드 정리, slug, 발화 길이 추정, 고유명사 이동, 제목 만들기(순수 함수) |
+| `direction.py` | 팔레트에서 `camera` / `lighting` / `papercraft_elements` 를 만들고 빈 값을 채움 |
+| `plan.py` | `finalize_plan`(계획서 완성) · `validate_plan`(검증) |
+| `base.py` | 위 네 모듈을 모은 하위 호환 창구(`from src.planner.base import …` 는 그대로 동작) |
+| `palette.py` / `templates.py` | `presets/myth_palettes.yaml` 로더 / 대본 문장·카메라 어휘·고유명사 표 |
+| `rule_planner.py` / `openai_compatible_planner.py` | 두 구현체(같은 `PlannerProvider` 인터페이스) |
+
+전체 구조와 확장 포인트는 [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) 참고.
+
 ## 빠른 시작
 
 ```bash

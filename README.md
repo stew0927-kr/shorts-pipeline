@@ -69,34 +69,27 @@ python -m src.cli build ... --json                           # 결과 JSON
 
 ```
 shorts-pipeline/
-├─ profiles/
-│  ├─ default.yaml            범용 9:16 기본값 (종이 카드 테스트 컷, edge-tts 다국어)
-│  └─ myth_papercraft.yaml    신화 2.5D 종이인형 프리셋 (default 상속)
-├─ src/
-│  ├─ models.py               공통 중간 규격: StoryScript, SceneSpec, LocalizedText,
-│  │                          NarrationTrack, SubtitleCue, SceneRender, BuildResult
-│  ├─ profile.py              프로필 로딩(extends 병합)·색 유틸(hex↔ASS)
-│  ├─ media.py                ffmpeg/ffprobe 탐색, 길이 측정, 스틸→켄번즈 클립
-│  ├─ pipeline.py             빌드 순서: TTS → 장면 길이 → 자막 큐 → 렌더 → 합성
-│  ├─ cli.py                  build / voices / inspect / profiles
-│  ├─ composer/
-│  │  └─ ffmpeg_composer.py   .ass 생성, 장면 정규화, 나레이션 패딩, BGM ducking, mux
-│  └─ providers/
-│     ├─ tts/
-│     │  ├─ base.py           TTSProvider 인터페이스 (synthesize 하나만 구현)
-│     │  ├─ edge_tts_provider.py   무료 다국어 음성 + 단어 타임스탬프
-│     │  └─ silent_provider.py     오프라인 무음(테스트/CI/드라이런)
-│     └─ renderer/
-│        ├─ base.py           VisualRenderer 인터페이스 + 스틸→클립 기본 구현
-│        ├─ simple_card_renderer.py  Pillow 종이 카드 테스트 컷
-│        └─ papercraft_adapter.py    xikhar/papercraft capture.py 연동 어댑터
-├─ examples/
-│  └─ myth_zeus_sample.json   ko/en 3장면 샘플 (제우스·아테나)
-├─ tests/
-│  └─ test_pipeline_smoke.py  임포트/모델/프로필/자막/렌더/합성 스모크
-├─ requirements.txt
-└─ requirements-dev.txt
+├─ profiles/        채널 스타일 YAML (default, myth_papercraft)
+├─ presets/         팔레트 프리셋 (myth_palettes.yaml)
+├─ examples/        샘플 대본·계획서 JSON
+├─ src/             실행 코드
+│  ├─ models.py     단계 사이 데이터 계약(StoryScript, RenderRequest, SceneRender …)
+│  ├─ subtitles.py  자막 큐·폭 계산(순수 함수)
+│  ├─ pipeline.py   빌드 순서(TTS → 길이 → 자막 → 렌더 → 합성)
+│  ├─ cli.py        build / inspect / voices / profiles
+│  ├─ composer/     Composer 인터페이스 + FFmpeg 합성기
+│  ├─ providers/    TTS · 렌더러 인터페이스와 레지스트리, 구현체
+│  ├─ planner/      계획서 규격·플래너(rule/openai)·팔레트·템플릿
+│  ├─ server/       FastAPI 서버(프로젝트 저장소·렌더 잡)
+│  └─ mcp_bridge/   관제실/Hermes 용 MCP 도구
+├─ tests/           pytest 스모크 + 구조 경계 테스트
+├─ docs/            ARCHITECTURE.md(구조 지도), 연동·UI 문서
+└─ ui/              스튜디오 프로토타입(정적 HTML/CSS/JS)
 ```
+
+**파일별 책임, 데이터 계약, 확장 포인트(새 TTS·렌더러·플래너·프로필을 어디에 붙이는지)는
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 한 장에 정리되어 있습니다.** 코드를 고치기 전에
+그 문서의 1~3절(흐름·레이어·파일 책임)을 먼저 보세요.
 
 ---
 
@@ -301,6 +294,7 @@ BGM ─(loop/trim, bgm_gain_db)─ sidechaincompress(key=나레이션) ─┐
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q                       # 또는 python -m unittest discover -s tests -v
+python -m pytest tests/test_architecture_boundaries.py -q   # 구조 경계만 확인
 ```
 
 스모크 테스트가 확인하는 것:
@@ -311,6 +305,8 @@ python -m pytest -q                       # 또는 python -m unittest discover -
 - 자막 큐 분할(단어 타임스탬프 있음/없음), `.ass` 헤더·타임코드·스타일
 - `simple_card` 스틸 생성(Pillow 없으면 skip), papercraft 장면 계약 JSON
 - ffmpeg 가 있으면 **실제 mp4 합성까지**(무음 TTS, 360x640·12fps 로 축소해 몇 초 안에)
+- 구조 경계: 데이터 계약은 `src/models.py` 한곳인지, 파이프라인이 구체 엔진을 직접 import 하지 않는지,
+  서버와 계약의 규칙(언어 정규화·slug·씬 예약 키)이 어긋나지 않는지
 
 렌더 결과를 눈으로 확인할 때:
 

@@ -14,14 +14,8 @@ import json
 from typing import Any, Mapping, Sequence
 
 from . import templates
-from .base import (
-    DEFAULT_DURATION_S,
-    clean_phrase,
-    estimate_speech_s,
-    normalize_languages,
-    scene_count_from,
-    target_duration_from,
-)
+from .contract import DEFAULT_DURATION_S, scene_count_from, target_duration_from
+from .text import clean_phrase, estimate_speech_s, normalize_languages
 from .palette import Palette
 
 #: LLM 이 지켜야 하는 상위 규칙. 계획서 필드 이름은 절대 바꾸지 않는다.
