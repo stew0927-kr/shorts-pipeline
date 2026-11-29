@@ -11,9 +11,9 @@
 #   tts_default_speed  나레이션 기본 배속(숫자, 1.0=원속)
 #   layout         상단 제목 줄 수, 자막 세로 위치, 원어 자막 블러
 #
-# 주의: visual_renderer 는 "이 프로필이 계획한 렌더러"다. clip_kenburns 엔진 연결은
-# 다음 단계(움직이는 비주얼 PR)이고, 그 전까지 실제 렌더는 renderer.name(simple_card)으로
-# 안전하게 떨어진다(렌더 잡이 프로필 때문에 실패하지 않게).
+# 렌더 엔진: visual_renderer 와 renderer.name 이 모두 clip_kenburns 다. 이 엔진은 외부 API 키 없이
+# FFmpeg 만으로 움직이는 컷을 만든다(정지 이미지 -> 줌/패닝, 영상 클립 -> 자르기+9:16).
+# 소재가 없으면 기본 카드 그림 위에 같은 움직임을 입혀 컷이 비지 않는다.
 id: product_promo
 name: product_promo
 extends: default.yaml
@@ -28,7 +28,14 @@ tts_default_speed: 1.15
 layout:
   top_title_lines: 2          # 상단 고정 2줄 제목(상품명 · 핵심 문구)
   subtitle_y: 0.46            # 자막을 화면 가운데 아래로 올린다(하단 UI 회피)
-  blur_original_subtitles: true  # 소재에 박힌 원어 자막을 지울 영역 표시
+  blur_original_subtitles: true  # 소재에 박힌 원어 자막을 가린다(실제 영상에 적용)
+  blur_box:                   # 화면 비율(0~1). 원어 자막은 보통 아래쪽 띠에 있다
+    x: 0.0
+    y: 0.74
+    width: 1.0
+    height: 0.18
+    mode: blur                # blur(박스 블러) | band(반투명 가림)
+    strength: 26              # blur=반경(px), band=불투명도(백분율)
 
 video:
   width: 1080
@@ -62,7 +69,7 @@ subtitles:
   outline: 3
   shadow: 2
   alignment: 2
-  margin_v: 380          # layout.subtitle_y(0.46)와 같은 자리를 가리킨다
+  margin_v: 953          # layout.subtitle_y(0.46)에서 계산한 값(블록 가운데 기준). layout 이 항상 우선한다
   margin_h: 80
   max_chars_per_line: 14
   max_lines: 2
@@ -78,12 +85,22 @@ tts:
     en: en-US-AriaNeural
 
 renderer:
-  name: simple_card      # 아직 clip_kenburns 엔진이 없을 때의 실제 렌더러
+  name: clip_kenburns    # 외부 API 키 없이 FFmpeg 만으로 움직이는 컷(정지 이미지 줌·패닝 / 클립 자르기)
   options:
-    heading_size: 96
-    body_size: 44
-    show_narration: true
-    footer_text: ""
+    motion: auto          # auto | zoom_in | zoom_out | pan_left | pan_right | pan_up | pan_down | zoom_pan
+    zoom: 1.12            # 정지 이미지 확대 폭(클수록 움직임이 크다)
+    video_zoom: 1.0       # 이미 움직이는 클립에는 기본적으로 줌을 더하지 않는다
+    crf: 22
+    preset: fast
+    # 소재는 씬의 asset(대본/서버 소재 지정)으로 들어온다. 폴더를 고정하려면 assets_dir 를 쓴다.
+    assets_dir: null
+    # 소재가 없을 때 쓸 카드 그림 옵션
+    fallback: simple_card
+    fallback_options:
+      heading_size: 96
+      body_size: 44
+      show_narration: true
+      footer_text: ""
 
 output:
   dir: output

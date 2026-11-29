@@ -199,6 +199,46 @@ def test_server_mirrors_episode_rules() -> None:
         assert models.EpisodeMeta.coerce(raw).to_dict() == schema.normalize_episode_meta(raw, strict=False)
 
 
+def test_server_mirrors_render_layout_rules() -> None:
+    """렌더 배치(자막 위치·원어 자막 블러) 규칙이 models(계약)와 schema(서버)에서 같은지."""
+    from src import models
+    from src.server import schema
+
+    assert schema.CONTROL_ROOM_NAMESPACE == models.CONTROL_ROOM_NAMESPACE
+    assert schema.RENDER_LAYOUT_KEY == models.RENDER_LAYOUT_KEY
+    assert schema.RENDER_LAYOUT_FIELDS == models.RENDER_LAYOUT_FIELDS
+    assert schema.BLUR_BOX_FIELDS == models.BLUR_BOX_FIELDS
+    assert schema.BLUR_MODES == models.BLUR_MODES
+    assert schema.DEFAULT_SUBTITLE_Y == models.DEFAULT_SUBTITLE_Y
+    assert schema.DEFAULT_BLUR_BOX == models.DEFAULT_BLUR_BOX
+
+    samples = (
+        None,
+        {},
+        {"subtitle_y": 0.5},
+        {"subtitle_y": "0.3", "blur_original_subtitles": True},
+        {"blur_box": {"y": 0.6, "height": 0.2, "mode": "band", "strength": 70}},
+        {"blur_box": None, "top_title_lines": 3},  # 모르는 키는 무시
+    )
+    for raw in samples:
+        assert schema.normalize_render_layout(raw, strict=False) == models.SubtitleLayout.coerce(raw).to_dict(), raw
+
+    bases = (
+        {"subtitle_y": 0.4, "blur_original_subtitles": True, "blur_box": {"y": 0.5, "height": 0.1}},
+        {"subtitle_y": 0.7},
+    )
+    for base in bases:
+        for raw in (None, {"subtitle_y": 0.55}, {"blur_original_subtitles": False}, {"blur_box": None}):
+            expected = models.SubtitleLayout.coerce(raw, base=models.SubtitleLayout.coerce(base)).to_dict()
+            assert schema.normalize_render_layout(raw, base=base, strict=False) == expected, (base, raw)
+
+    for function in (models.SubtitleLayout.coerce, schema.normalize_render_layout):
+        with pytest.raises(ValueError):
+            function({"subtitle_y": 1.4})
+        with pytest.raises(ValueError):
+            function({"blur_box": {"mode": "pixelate"}})
+
+
 def test_server_mirrors_asset_key_rules() -> None:
     """사용 소재 식별 키가 두 벌(계약/서버)에서 같은 결과를 내는지."""
     from src import models

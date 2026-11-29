@@ -53,6 +53,25 @@ DEFAULT_PROFILE = "myth_papercraft"
 CONTROL_ROOM_NAMESPACE = "control_room"
 EPISODE_META_KEY = "episode"
 
+# ---------------------------------------------------------------------------
+# 렌더 배치(자막 위치·원어 자막 블러) — ``src.models`` 와 같은 규칙이어야 한다
+# ---------------------------------------------------------------------------
+#: 렌더 배치가 저장되는 자리(``story.json`` -> ``meta.control_room.render``).
+RENDER_LAYOUT_KEY = "render"
+RENDER_LAYOUT_FIELDS = ("subtitle_y", "blur_original_subtitles", "blur_box")
+BLUR_MODES = ("blur", "band")
+BLUR_MODE_DEFAULT = "blur"
+BLUR_BOX_FIELDS = ("x", "y", "width", "height", "mode", "strength")
+DEFAULT_SUBTITLE_Y = 0.82
+DEFAULT_BLUR_BOX = {
+    "x": 0.0,
+    "y": 0.74,
+    "width": 1.0,
+    "height": 0.18,
+    "mode": BLUR_MODE_DEFAULT,
+    "strength": 24.0,
+}
+
 #: 씬 확장 필드로 넘기면 안 되는 예약 키. ``src.models.SCENE_KNOWN_KEYS`` 와 같은 목록이며,
 #: 두 벌이 어긋나지 않는지는 ``tests/test_architecture_boundaries.py`` 가 검사한다.
 #: (서버는 파이프라인 패키지 없이도 떠야 해서 models 를 import 하지 않는다.)
@@ -200,6 +219,151 @@ def episode_meta(story: Mapping[str, Any]) -> dict[str, Any]:
     control = (meta or {}).get(CONTROL_ROOM_NAMESPACE) if isinstance(meta, Mapping) else None
     raw = (control or {}).get(EPISODE_META_KEY) if isinstance(control, Mapping) else None
     return normalize_episode_meta(raw, strict=False)
+
+
+# ---------------------------------------------------------------------------
+# 렌더 배치(자막 위치·원어 자막 블러) — ``src.models.SubtitleLayout`` 과 같은 규칙
+# ---------------------------------------------------------------------------
+def _unit(value: Any, field: str, *, strict: bool, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        if strict:
+            raise StoryValidationError(f"{field} 는 숫자여야 합니다: {value!r}") from None
+        return default
+    if number != number or number in (float("inf"), float("-inf")):
+        if strict:
+            raise StoryValidationError(f"{field} 는 유한한 숫자여야 합니다: {value!r}")
+        return default
+    if not 0.0 <= number <= 1.0:
+        if strict:
+            raise StoryValidationError(f"{field} 는 0.0~1.0 사이여야 합니다: {value!r}")
+        return default
+    return number
+
+
+def normalize_blur_box(raw: Any = None, base: Any = None, *, strict: bool = True) -> dict[str, Any] | None:
+    """원어 자막을 가릴 영역(화면 비율 0~1)을 정규화한다.
+
+    ``None``/빈 값이면 ``None`` (지정 없음 = 블러 때 기본 영역). ``base`` 가 있으면
+    넘어온 키만 덮어쓴다.
+    """
+    current = dict(base) if isinstance(base, Mapping) else dict(DEFAULT_BLUR_BOX)
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    if raw is None:
+        return None if base is None else current
+    if isinstance(raw, Mapping):
+        for key, value in raw.items():
+            if key in BLUR_BOX_FIELDS:
+                current[key] = value
+    elif strict:
+        raise StoryValidationError(f"blur_box 는 객체여야 합니다: {raw!r}")
+    box = {
+        "x": _unit(current.get("x", 0.0), "blur_box.x", strict=strict, default=DEFAULT_BLUR_BOX["x"]),
+        "y": _unit(current.get("y"), "blur_box.y", strict=strict, default=DEFAULT_BLUR_BOX["y"]),
+        "width": _unit(current.get("width", 1.0), "blur_box.width", strict=strict, default=DEFAULT_BLUR_BOX["width"]),
+        "height": _unit(current.get("height"), "blur_box.height", strict=strict, default=DEFAULT_BLUR_BOX["height"]),
+        "mode": str(current.get("mode") or BLUR_MODE_DEFAULT).strip().lower(),
+        "strength": current.get("strength", DEFAULT_BLUR_BOX["strength"]),
+    }
+    if box["width"] <= 0 or box["height"] <= 0:
+        if strict:
+            raise StoryValidationError("blur_box.width/height 는 0보다 커야 합니다.")
+        box["width"] = box["width"] or DEFAULT_BLUR_BOX["width"]
+        box["height"] = box["height"] or DEFAULT_BLUR_BOX["height"]
+    if box["mode"] not in BLUR_MODES:
+        if strict:
+            raise StoryValidationError(f"blur_box.mode 는 {', '.join(BLUR_MODES)} 중 하나여야 합니다: {box['mode']!r}")
+        box["mode"] = BLUR_MODE_DEFAULT
+    try:
+        strength = float(box["strength"])
+    except (TypeError, ValueError):
+        if strict:
+            raise StoryValidationError(f"blur_box.strength 는 숫자여야 합니다: {box['strength']!r}") from None
+        strength = float(DEFAULT_BLUR_BOX["strength"])
+    if strength <= 0:
+        if strict:
+            raise StoryValidationError("blur_box.strength 는 0보다 커야 합니다.")
+        strength = float(DEFAULT_BLUR_BOX["strength"])
+    return {
+        "x": round(box["x"], 4),
+        "y": round(box["y"], 4),
+        "width": round(box["width"], 4),
+        "height": round(box["height"], 4),
+        "mode": box["mode"],
+        "strength": round(strength, 3),
+    }
+
+
+def normalize_render_layout(raw: Any = None, base: Any = None, *, strict: bool = True) -> dict[str, Any]:
+    """자막 위치·원어 자막 블러 설정을 기본값이 채워진 dict 로 만든다(base 위에 raw 를 덮어쓴다).
+
+    ``src.models.SubtitleLayout`` 과 같은 결과를 내야 한다(경계 테스트가 검사). 모르는 키는
+    무시한다(``top_title_lines`` 같은 프리뷰 전용 값이 섞여 들어와도 렌더를 막지 않게).
+    """
+    current: dict[str, Any] = {
+        "subtitle_y": DEFAULT_SUBTITLE_Y,
+        "blur_original_subtitles": False,
+        "blur_box": None,
+    }
+    if isinstance(base, Mapping):
+        current["subtitle_y"] = base.get("subtitle_y", current["subtitle_y"])
+        current["blur_original_subtitles"] = base.get(
+            "blur_original_subtitles", base.get("blur_original_subtitle", current["blur_original_subtitles"])
+        )
+        current["blur_box"] = base.get("blur_box")
+    if raw is not None:
+        if not isinstance(raw, Mapping):
+            if strict:
+                raise StoryValidationError(f"layout 은 객체여야 합니다: {raw!r}")
+        else:
+            if "subtitle_y" in raw:
+                current["subtitle_y"] = raw["subtitle_y"]
+            for key in ("blur_original_subtitles", "blur_original_subtitle"):
+                if key in raw:
+                    current["blur_original_subtitles"] = raw[key]
+            if "blur_box" in raw:
+                current["blur_box"] = normalize_blur_box(raw.get("blur_box"), current.get("blur_box"), strict=strict)
+    subtitle_y = _unit(
+        current["subtitle_y"], "subtitle_y", strict=strict, default=DEFAULT_SUBTITLE_Y
+    )
+    return {
+        "subtitle_y": round(subtitle_y, 4),
+        "blur_original_subtitles": bool(current.get("blur_original_subtitles")),
+        "blur_box": (
+            normalize_blur_box(current["blur_box"], None, strict=strict)
+            if current.get("blur_box") not in (None, "")
+            else None
+        ),
+    }
+
+
+def render_layout_patch_from(payload: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """렌더 요청 본문에서 배치 수정 값만 뽑는다(최상위 필드가 ``layout`` 객체보다 우선).
+
+    웹 UI 가 ``{subtitle_y, blur_original_subtitles}`` 를 바로 보내는 경우와
+    ``{layout: {...}}`` 로 보내는 경우를 모두 같은 규칙으로 받기 위해 쓴다.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    nested = payload.get("layout")
+    patch: dict[str, Any] = dict(nested) if isinstance(nested, Mapping) else {}
+    for key in ("subtitle_y", "blur_original_subtitles", "blur_original_subtitle", "blur_box"):
+        if key in payload and payload[key] is not None:
+            patch[key] = payload[key]
+    return patch or None
+
+
+def story_render_layout(story: Mapping[str, Any]) -> dict[str, Any] | None:
+    """``story.json`` 의 ``meta.control_room.render`` (없으면 None)."""
+    meta = story.get("meta") if isinstance(story, Mapping) else None
+    control = (meta or {}).get(CONTROL_ROOM_NAMESPACE) if isinstance(meta, Mapping) else None
+    raw = (control or {}).get(RENDER_LAYOUT_KEY) if isinstance(control, Mapping) else None
+    if not isinstance(raw, Mapping):
+        return None
+    return normalize_render_layout(raw, strict=False)
+
 
 
 # ---------------------------------------------------------------------------

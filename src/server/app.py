@@ -82,7 +82,12 @@ class ProjectIn(BaseModel):
 
 
 class RenderIn(BaseModel):
-    """렌더 요청. 생략하면 프로필 default, 대본의 모든 언어."""
+    """렌더 요청. 생략하면 프로필 default, 대본의 모든 언어.
+
+    자막 위치·원어 자막 블러는 ``subtitle_y``/``blur_original_subtitles``/``blur_box``
+    또는 ``layout: {...}`` 로 보낸다. 보내면 프로젝트 저장값(``meta.control_room.render``)
+    으로 남아 다음 렌더도 같은 자리에서 나온다.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -92,6 +97,10 @@ class RenderIn(BaseModel):
     stills_only: bool = False
     bgm: str | None = None
     mode: str | None = None
+    subtitle_y: float | None = None
+    blur_original_subtitles: bool | None = None
+    blur_box: dict[str, Any] | None = None
+    layout: dict[str, Any] | None = None
 
 
 class EpisodeIn(BaseModel):

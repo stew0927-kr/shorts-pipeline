@@ -310,6 +310,8 @@
     lang: "ko",
     subtitleY: 0.46,
     blur: false,
+    blurBox: null,
+    layoutSource: "프로필 기본값",
     titleLines: 2,
     titleText: "",
     thumbSceneId: "",
@@ -607,11 +609,20 @@
     const layout = profileLayout();
     state.titleLines = Number(layout.top_title_lines || 2);
     const stored = readStoredSubY(detail.id);
-    state.subtitleY = stored == null ? Number(layout.subtitle_y != null ? layout.subtitle_y : 0.46) : stored;
-    state.blur = Boolean(layout.blur_original_subtitles);
+    const savedLayout = detail.render_layout || null;
+    state.subtitleY = savedLayout && savedLayout.subtitle_y != null
+      ? Number(savedLayout.subtitle_y)
+      : stored == null
+        ? Number(layout.subtitle_y != null ? layout.subtitle_y : 0.46)
+        : stored;
+    state.blur = savedLayout && savedLayout.blur_original_subtitles != null
+      ? Boolean(savedLayout.blur_original_subtitles)
+      : Boolean(layout.blur_original_subtitles);
+    state.blurBox = (savedLayout && savedLayout.blur_box) || layout.blur_box || null;
+    state.layoutSource = savedLayout ? "프로젝트 저장값" : stored == null ? "프로필 기본값" : "이 브라우저 기억";
 
     setSubtitleY(state.subtitleY);
-    els.subYSource.textContent = stored == null ? "프로필 기본값" : "이 브라우저 기억";
+    els.subYSource.textContent = state.layoutSource;
     els.s1Topic.value = "";
     els.s1Title.value = state.titleText || "";
     els.s5TitleKo.value = tr(detail.title, "ko") || state.titleText || "";
@@ -1471,13 +1482,19 @@
       bgm: target === "export" ? els.s6Bgm.value.trim() || null : els.renderBgm.value.trim() || null,
       // mode 는 렌더 경로(auto|pipeline|mock)다. 드라이런은 dry_run 플래그로 보낸다.
       mode: "auto",
+      // 3단계 프리뷰에서 끌어 옮긴 자막 위치·원어 자막 블러를 실제 렌더에 넘기고 서버에도 저장한다.
+      subtitle_y: Number(state.subtitleY),
+      blur_original_subtitles: Boolean(state.blur),
     };
+    if (state.blurBox) payload.blur_box = state.blurBox;
     const button = target === "export" ? els.btnExport : els.btnRender;
     button.disabled = true;
     try {
       if (state.online) {
         const job = await api(`/api/projects/${state.project.id}/render`, { method: "POST", body: payload });
-        toast(`렌더 잡 ${job.job_id} 을 등록했습니다.`, { tone: "ok" });
+        state.layoutSource = "프로젝트 저장값";
+        els.subYSource.textContent = state.layoutSource;
+        toast(`렌더 잡 ${job.job_id} 을 등록했습니다. 자막 위치는 편에 저장됐습니다.`, { tone: "ok" });
         await loadJobs();
         pollJob(job.job_id);
       } else {
@@ -1722,6 +1739,11 @@
 
     const promo = isPromo();
     const blurOn = promo && state.blur;
+    const box = state.blurBox || { x: 0, y: 0.74, width: 1, height: 0.18 };
+    els.stage.style.setProperty("--blur-x", `${(Number(box.x || 0) * 100).toFixed(2)}%`);
+    els.stage.style.setProperty("--blur-y", `${(Number(box.y != null ? box.y : 0.74) * 100).toFixed(2)}%`);
+    els.stage.style.setProperty("--blur-w", `${(Number(box.width != null ? box.width : 1) * 100).toFixed(2)}%`);
+    els.stage.style.setProperty("--blur-h", `${(Number(box.height != null ? box.height : 0.18) * 100).toFixed(2)}%`);
     els.stage.dataset.blur = String(Boolean(blurOn));
     els.stage.dataset.tone = promo ? "light" : "dark";
     els.blurBox.hidden = !blurOn;
@@ -1730,7 +1752,9 @@
       sw.disabled = !promo;
       sw.title = promo ? "원어 자막 블러 영역 표시" : "product_promo 프로필에서 쓸 수 있습니다";
     });
-    els.blurNote.textContent = promo ? "소재에 박힌 원어 자막을 가립니다" : "product_promo 프로필에서 사용";
+    els.blurNote.textContent = promo
+      ? (blurOn ? "소재에 박힌 원어 자막 영역을 렌더에서 가립니다" : "끄면 원어 자막이 그대로 남습니다")
+      : "product_promo 프로필에서 사용";
 
     const lines = tr(state.titleText || state.project?.title || "", state.lang);
     els.stageTitle.hidden = !lines || state.titleLines === 0;
@@ -1782,7 +1806,7 @@
     els.subYVal.textContent = state.subtitleY.toFixed(2);
     els.subY.value = String(state.subtitleY);
     els.subY.style.setProperty("--fill", `${state.subtitleY * 100}%`);
-    els.subYSource.textContent = opts && opts.manual ? "직접 조정" : "프로필 기본값";
+    els.subYSource.textContent = opts && opts.manual ? "직접 조정" : state.layoutSource || "프로필 기본값";
   }
 
   function startClock() {
@@ -1891,6 +1915,8 @@
     state.titleLines = Number(layout.top_title_lines || 2);
     state.subtitleY = Number(layout.subtitle_y != null ? layout.subtitle_y : 0.46);
     state.blur = Boolean(layout.blur_original_subtitles);
+    state.blurBox = layout.blur_box || null;
+    state.layoutSource = "프로필 기본값";
     storeSubY();
     // 씬 아트 캐시를 비워 프로필 팔레트로 다시 그린다
     delete els.stageArt.dataset.key;

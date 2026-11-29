@@ -236,6 +236,7 @@ def still_to_clip(
     """스틸 한 장을 살짝 밀어 넣는(켄번즈) 클립으로 만든다.
 
     렌더러가 클립을 직접 만들지 못할 때(스틸만 있는 기본 렌더러, 정지컷) 쓰는 공통 경로.
+    움직임 방향/패닝까지 고르려면 :func:`image_to_motion_clip` 을 쓴다.
     """
     width, height = size
     out = Path(out)
@@ -299,4 +300,267 @@ def silence_wav(out: str | Path, duration_s: float, *, sample_rate: int = 48000,
         handle.setsampwidth(2)
         handle.setframerate(sample_rate)
         handle.writeframes(b"\x00\x00" * frame_count * channels)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 오프라인 모션(켄번즈) — 정지 이미지/이미 찍힌 클립을 "계속 움직이는 컷"으로
+# ---------------------------------------------------------------------------
+#: 정지 이미지에 입힐 수 있는 움직임. ``clip_kenburns`` 렌더러가 고른다.
+MOTION_MOVES: tuple[str, ...] = (
+    "zoom_in",
+    "zoom_out",
+    "pan_left",
+    "pan_right",
+    "pan_up",
+    "pan_down",
+    "zoom_pan",
+)
+
+#: ``motion: auto`` 일 때 컷 순서대로 돌아가며 쓰는 움직임(같은 컷이 반복되지 않게).
+MOTION_AUTO_ORDER: tuple[str, ...] = (
+    "zoom_in",
+    "pan_right",
+    "zoom_out",
+    "pan_left",
+    "zoom_pan",
+    "pan_down",
+)
+
+MOTION_ALIASES: dict[str, str] = {
+    "in": "zoom_in",
+    "zoom-in": "zoom_in",
+    "zoomin": "zoom_in",
+    "out": "zoom_out",
+    "zoom-out": "zoom_out",
+    "zoomout": "zoom_out",
+    "left": "pan_left",
+    "right": "pan_right",
+    "up": "pan_up",
+    "down": "pan_down",
+    "diagonal": "zoom_pan",
+    "zoom-pan": "zoom_pan",
+    "zigzag": "zoom_pan",
+}
+
+
+def resolve_motion(motion: str | None, index: int = 0) -> str:
+    """``motion`` 옵션 -> 실제 움직임 이름. ``auto`` 는 컷 인덱스로 돌린다."""
+    name = str(motion or "auto").strip().lower()
+    if name in ("", "auto", "cycle", "shuffle"):
+        return MOTION_AUTO_ORDER[max(0, int(index)) % len(MOTION_AUTO_ORDER)]
+    name = MOTION_ALIASES.get(name, name)
+    if name not in MOTION_MOVES:
+        raise MediaError(f"알 수 없는 움직임(motion): {motion!r} (사용 가능: auto, {', '.join(MOTION_MOVES)})")
+    return name
+
+
+def kenburns_filter(
+    motion: str = "zoom_in",
+    *,
+    frames: int,
+    size: tuple[int, int],
+    zoom: float = 1.14,
+    fps: int = 30,
+    supersample: int = 2,
+) -> str:
+    """정지 이미지 -> 움직이는 컷(FFmpeg ``zoompan``) 필터 문자열(순수 함수).
+
+    ``supersample`` 만큼 먼저 키운 뒤 확대해 넣어야 느린 줌에서 프레임이 떨리지 않는다.
+    출력은 항상 ``size`` (기본 9:16 1080×1920) 이고, 움직임은 ``frames`` 기준 진행률로 끝까지 간다.
+    """
+    width, height = int(size[0]), int(size[1])
+    frame_count = max(1, int(frames))
+    ss = max(1, int(supersample))
+    sw, sh = width * ss, height * ss
+    k = max(1.0, float(zoom))
+    span = f"(on/{max(1, frame_count - 1)})"
+    center_x = "iw/2-(iw/zoom/2)"
+    center_y = "ih/2-(ih/zoom/2)"
+    move = resolve_motion(motion)
+
+    if move == "zoom_in":
+        z_expr = f"1+{k - 1.0:.6f}*{span}"
+        x_expr, y_expr = center_x, center_y
+    elif move == "zoom_out":
+        z_expr = f"{k:.6f}-{k - 1.0:.6f}*{span}"
+        x_expr, y_expr = center_x, center_y
+    elif move == "pan_left":
+        z_expr = f"{k:.6f}"
+        x_expr, y_expr = f"(iw-iw/zoom)*(1-{span})", center_y
+    elif move == "pan_right":
+        z_expr = f"{k:.6f}"
+        x_expr, y_expr = f"(iw-iw/zoom)*{span}", center_y
+    elif move == "pan_up":
+        z_expr = f"{k:.6f}"
+        x_expr, y_expr = center_x, f"(ih-ih/zoom)*(1-{span})"
+    elif move == "pan_down":
+        z_expr = f"{k:.6f}"
+        x_expr, y_expr = center_x, f"(ih-ih/zoom)*{span}"
+    else:  # zoom_pan: 천천히 확대하며 대각선으로 흘러간다
+        z_expr = f"1+{k - 1.0:.6f}*{span}"
+        x_expr, y_expr = f"(iw-iw/zoom)*{span}", f"(ih-ih/zoom)*(1-{span})"
+
+    filters = [
+        f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos",
+        f"crop={sw}:{sh}",
+        f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d=1:s={width}x{height}:fps={int(fps)}",
+        "setsar=1",
+        "format=yuv420p",
+    ]
+    return ",".join(filters)
+
+
+def fit_filter(
+    *,
+    size: tuple[int, int],
+    fps: int = 30,
+    zoom: float = 1.0,
+    frames: int = 0,
+    supersample: int = 2,
+) -> str:
+    """이미 찍힌 클립을 9:16 에 꽉 차게 맞추는 필터(순수 함수).
+
+    ``zoom`` 이 1보다 크면 같은 켄번즈 줌인을 클립에도 얹는다(천천히 밀어 넣는 느낌).
+    ``frames`` 는 컷 길이(초×fps)이며, 줌인 진행률의 기준이다.
+    """
+    width, height = int(size[0]), int(size[1])
+    if zoom and float(zoom) > 1.0001:
+        ss = max(1, int(supersample))
+        k = float(zoom)
+        count = max(1, int(frames or 1))
+        filters = [
+            "setpts=PTS-STARTPTS",
+            f"scale={width * ss}:{height * ss}:force_original_aspect_ratio=increase:flags=lanczos",
+            f"crop={width * ss}:{height * ss}",
+            (
+                "zoompan=z='min(1+{d}*on/{n}, {k})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                "d=1:s={w}x{h}:fps={fps}"
+            ).format(d=f"{k - 1.0:.6f}", n=max(1, count - 1), k=f"{k:.4f}", w=width, h=height, fps=int(fps)),
+            "setsar=1",
+            "format=yuv420p",
+        ]
+        return ",".join(filters)
+    return ",".join(
+        [
+            "setpts=PTS-STARTPTS",
+            f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos",
+            f"crop={width}:{height}",
+            f"fps={int(fps)}",
+            "setsar=1",
+            "format=yuv420p",
+        ]
+    )
+
+
+def image_to_motion_clip(
+    image: str | Path,
+    out: str | Path,
+    *,
+    duration_s: float,
+    size: tuple[int, int],
+    fps: int = 30,
+    motion: str = "auto",
+    index: int = 0,
+    zoom: float = 1.14,
+    crf: int = 20,
+    preset: str = "medium",
+    supersample: int = 2,
+    input_fps: int = 30,
+) -> Path:
+    """정지 이미지 한 장 -> 서서히 줌/패닝하는 ``.mp4`` 클립."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    frames = max(1, int(round(float(duration_s) * int(fps))))
+    filters = kenburns_filter(
+        resolve_motion(motion, index),
+        frames=frames,
+        size=size,
+        zoom=zoom,
+        fps=fps,
+        supersample=supersample,
+    )
+    run_ffmpeg(
+        [
+            "-loop",
+            "1",
+            "-framerate",
+            str(int(input_fps)),
+            "-i",
+            str(image),
+            "-t",
+            f"{float(duration_s):.3f}",
+            "-vf",
+            filters,
+            "-r",
+            str(int(fps)),
+            "-frames:v",
+            str(frames),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-crf",
+            str(int(crf)),
+            "-preset",
+            str(preset),
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(out),
+        ]
+    )
+    return out
+
+
+def video_to_motion_clip(
+    source: str | Path,
+    out: str | Path,
+    *,
+    duration_s: float,
+    size: tuple[int, int],
+    fps: int = 30,
+    crf: int = 20,
+    preset: str = "medium",
+    zoom: float = 1.0,
+    supersample: int = 2,
+    start_s: float = 0.0,
+    loop: bool = True,
+) -> Path:
+    """이미 찍힌 클립(``.mp4`` 등) -> 요청 길이로 자르고 9:16 으로 맞춘 클립.
+
+    ``loop=True`` 면 요청 길이보다 짧은 소재를 반복해 채운다(컷이 비지 않게).
+    """
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    filters = fit_filter(size=size, fps=fps, zoom=zoom, frames=max(1, int(round(float(duration_s) * int(fps)))), supersample=supersample)
+    input_args: list[str] = []
+    if loop:
+        input_args += ["-stream_loop", "-1"]
+    if start_s and float(start_s) > 0:
+        input_args += ["-ss", f"{float(start_s):.3f}"]
+    input_args += ["-i", str(source)]
+    run_ffmpeg(
+        [
+            *input_args,
+            "-t",
+            f"{float(duration_s):.3f}",
+            "-vf",
+            filters,
+            "-r",
+            str(int(fps)),
+            "-an",
+            "-c:v",
+            "libx264",
+            "-crf",
+            str(int(crf)),
+            "-preset",
+            str(preset),
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(out),
+        ]
+    )
     return out

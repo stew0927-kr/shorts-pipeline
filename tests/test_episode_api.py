@@ -373,6 +373,12 @@ def test_profiles_endpoint_lists_channel_concepts(client: TestClient) -> None:
     assert promo["visual_renderer"] == "clip_kenburns"
     assert promo["planner_tone"] == "hooking_promo"
     assert promo["tts_default_speed"] == pytest.approx(1.15)
-    assert promo["layout"] == {"top_title_lines": 2, "subtitle_y": 0.46, "blur_original_subtitles": True}
+    layout = promo["layout"]
+    assert layout["top_title_lines"] == 2
+    assert layout["subtitle_y"] == pytest.approx(0.46)
+    assert layout["blur_original_subtitles"] is True
+    # 블러 영역은 프로필이 지정한다(화면 비율 0~1). 없으면 기본 영역이 쓰인다.
+    assert layout["blur_box"]["y"] == pytest.approx(0.74)
+    assert layout["blur_box"]["mode"] == "blur"
     assert "hooking_promo" in body["planner_tones"]
     assert all("error" not in item for item in body["profiles"])
