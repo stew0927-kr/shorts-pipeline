@@ -153,6 +153,124 @@
   }
 }
 
+/* ==========================================================================
+   테마 3종 — 다크(기본) / 미드나잇 / 화이트
+   --------------------------------------------------------------------------
+   스튜디오는 <html data-theme="dark|midnight|light"> 로 테마를 고정한다(선택은
+   localStorage 에 남는다). 토큰 이름은 그대로 두고 값만 바꾸므로 컴포넌트는
+   손대지 않는다. 원시 색값은 이 파일에만 둔다.
+   ========================================================================== */
+
+/* 다크 — 관제실과 같은 기본값(위 :root 와 동일). data-theme 으로 명시할 때 쓴다. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* 미드나잇 — 더 깊고 푸른 밤. 영상 프리뷰가 더 크게 떠 보이게 바탕을 한 겹 더 내린다. */
+:root[data-theme='midnight'] {
+  color-scheme: dark;
+
+  --bg: #05070d;
+  --bg-elev: #080b13;
+  --surface: #0b0f18;
+  --surface-2: #111725;
+  --surface-3: #192133;
+  --surface-glass: rgba(8, 11, 19, 0.86);
+  --scrim: rgba(1, 2, 5, 0.72);
+
+  --line: rgba(150, 175, 255, 0.11);
+  --line-soft: rgba(150, 175, 255, 0.07);
+  --line-strong: rgba(150, 175, 255, 0.2);
+  --glow: rgba(96, 132, 255, 0.14);
+
+  --ink: #e9edf8;
+  --ink-2: #a5aec4;
+  --ink-3: #7d879e;
+
+  --accent: #8fb0ff;
+  --accent-strong: #b3c8ff;
+  --accent-soft: rgba(143, 176, 255, 0.14);
+  --accent-line: rgba(143, 176, 255, 0.36);
+  --on-accent: #070b14;
+
+  --ok: #6fd0a0;
+  --info: #7fb2ff;
+  --wait: #e5b761;
+  --danger: #f5938d;
+  --ok-soft: rgba(111, 208, 160, 0.14);
+  --info-soft: rgba(127, 178, 255, 0.14);
+  --wait-soft: rgba(229, 183, 97, 0.14);
+  --danger-soft: rgba(245, 147, 141, 0.14);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 12px 34px rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 20px 58px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(150, 175, 255, 0.08);
+  --shadow-stage: 0 26px 70px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(150, 175, 255, 0.1);
+  --shadow-inset: inset 0 1px 0 rgba(150, 175, 255, 0.06);
+}
+
+/* 화이트 — 밝은 사무실·발표 화면. 종이 프리뷰는 그대로 두고 UI 크롬만 밝힌다. */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f2f4f8;
+  --bg-elev: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f5f7fb;
+  --surface-3: #e9edf5;
+  --surface-glass: rgba(255, 255, 255, 0.88);
+  --scrim: rgba(23, 28, 40, 0.34);
+
+  --line: rgba(18, 24, 38, 0.11);
+  --line-soft: rgba(18, 24, 38, 0.07);
+  --line-strong: rgba(18, 24, 38, 0.2);
+  --glow: rgba(64, 89, 181, 0.08);
+
+  --ink: #151a24;
+  --ink-2: #4b5365;
+  --ink-3: #6a7285;
+  --ink-inverse: #ffffff;
+
+  --accent: #3f58b4;
+  --accent-strong: #2f479e;
+  --accent-soft: rgba(63, 88, 180, 0.1);
+  --accent-line: rgba(63, 88, 180, 0.34);
+  --on-accent: #ffffff;
+
+  --ok: #1c7a4e;
+  --info: #2a5cb8;
+  --wait: #8a6100;
+  --danger: #b0342d;
+  --ok-soft: rgba(28, 122, 78, 0.1);
+  --info-soft: rgba(42, 92, 184, 0.1);
+  --wait-soft: rgba(138, 97, 0, 0.12);
+  --danger-soft: rgba(176, 52, 45, 0.1);
+
+  --shadow-1: 0 1px 2px rgba(20, 28, 48, 0.08);
+  --shadow-2: 0 10px 26px rgba(20, 28, 48, 0.1);
+  --shadow-pop: 0 18px 44px rgba(20, 28, 48, 0.16), 0 0 0 1px rgba(18, 24, 38, 0.06);
+  --shadow-stage: 0 18px 44px rgba(20, 28, 48, 0.24), 0 0 0 1px rgba(18, 24, 38, 0.1);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+/* 밝은 테마에서는 '빛의 경계' 대신 실제 선이 보이도록 몇 컴포넌트를 보정한다. */
+:root[data-theme='light'] .chip--ok {
+  color: #17603e;
+}
+
+:root[data-theme='light'] .chip--wait {
+  color: #7a5500;
+}
+
+:root[data-theme='light'] .toast {
+  background: #1b2130;
+  color: #f4f6fb;
+}
+
+:root[data-theme='light'] .btn--primary {
+  color: var(--on-accent);
+}
+
 /* 움직임을 줄여 달라고 하면 전환을 끈다(애니메이션은 각 컴포넌트에서 무효화). */
 @media (prefers-reduced-motion: reduce) {
   :root {

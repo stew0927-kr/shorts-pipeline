@@ -84,7 +84,7 @@ shorts-pipeline/
 │  └─ mcp_bridge/   관제실/Hermes 용 MCP 도구
 ├─ tests/           pytest 스모크 + 구조 경계 테스트
 ├─ docs/            ARCHITECTURE.md(구조 지도), 연동·UI 문서
-└─ ui/              스튜디오 프로토타입(정적 HTML/CSS/JS)
+└─ ui/              스튜디오 6단계 편 작업 화면 + 디자인 프로토타입(정적 HTML/CSS/JS)
 ```
 
 **파일별 책임, 데이터 계약, 확장 포인트(새 TTS·렌더러·플래너·프로필을 어디에 붙이는지)는

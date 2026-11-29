@@ -115,7 +115,7 @@ presets/    팔레트 프리셋 YAML
 examples/   샘플 대본·계획서 JSON
 tests/      pytest 테스트
 docs/       구조·연동·UI 문서
-ui/         스튜디오 프로토타입(정적 HTML/CSS/JS)
+ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로토타입(ui/prototype)
 ```
 
 `src/` 아래 파일 하나하나의 책임입니다(숫자는 2절의 레이어).
@@ -174,6 +174,18 @@ ui/         스튜디오 프로토타입(정적 HTML/CSS/JS)
 | `tests/test_episode_api.py` | — | 편 상태 기본/수정/검증·목록 필터·하위 호환·사용 소재 등록/필터·tts-sync·후킹 칩·프로필 목록 |
 | `tests/test_hook_chips.py` | — | 톤별 템플릿(ko/en)·모르는 톤 폴백·주입 후보 정규화/중복·프로필↔톤 연결 |
 | `tests/test_architecture_boundaries.py` | — | 레이어 경계(계약 위치·구체 엔진 import·규칙 중복·서버 지연 import·문서 최신성) 가드 |
+
+`ui/` 는 파이썬 코드가 아니라 정적 파일이지만, 화면 하나가 API 한 묶음을 그대로 씁니다.
+
+| 경로 | 책임 |
+|---|---|
+| `ui/index.html` | 3단 레이아웃 껍데기 — 좌 190px(편 작업 홈·6단계·도구), 중앙 작업 영역, 우 340px 9:16 프리뷰 |
+| `ui/studio.js` | 화면 상태·API 호출·6단계 폼·자막 드래그·문장 프리롤 재생·오프라인 데모 폴백 |
+| `ui/art.js` | 렌더러 산출물 자리를 대신하는 종이 디오라마/상품 스튜디오 인라인 SVG |
+| `ui/studio.css` | 3단 그리드·위자드·편 카드·타임코드표·프리뷰 레일·반응형 |
+| `ui/tokens.css` | 디자인 토큰 + 테마 3종(`dark` / `midnight` / `light`) |
+| `ui/components.css` | 버튼·칩·세그먼트·스위치·필드 등 공통 컴포넌트(프로토타입과 공유) |
+| `ui/prototype/` | Phase 1 이전에 만든 씬 카드 데모(디자인 출처). `../tokens.css`·`../components.css` 를 그대로 쓴다 |
 
 ## 4. 핵심 데이터 계약 (`src/models.py`)
 
@@ -347,9 +359,10 @@ ffmpeg/Pillow 가 없는 환경에서는 실제 합성·스틸 테스트가 skip
 - 서버 렌더 잡은 프로세스 메모리에 있다(재시작하면 사라진다). 산출물은 `projects/{id}/` 에 남는다.
 - `POST /projects/{id}/tts-sync` 는 동기 호출이다. 문장이 많고 엔진이 느리면 응답이 길어지므로,
   실제 제작이 붙으면 렌더처럼 잡 큐(``jobs.py``)로 옮기는 편이 좋다.
-- `layout`(`top_title_lines`·`subtitle_y`·`blur_original_subtitles`)은 아직 **계획값**이고
-  합성기·LLM 프리뷰에는 연결되지 않았다(현재는 자막 `margin_v` 가 실제를 결정). 4단계 UI 가 붙을 때
-  한 곳(프로필 layout → RenderRequest 옵션)으로 모아야 값이 두 벌이 되지 않는다.
+- `layout`(`top_title_lines`·`subtitle_y`·`blur_original_subtitles`)은 3단계 프리뷰(자막 위치 슬라이더·
+  원어 자막 블러 박스·상단 제목 줄 수)가 그대로 읽는다. 다만 **렌더 결과에는 아직 연결되지 않았다**
+  (실제 자막은 `subtitle.margin_v` 가 결정). 4단계에서 프로필 layout → RenderRequest 옵션으로 한 번에
+  모아야 값이 두 벌이 되지 않는다. 프리뷰에서 끌어 옮긴 자막 위치는 브라우저(localStorage)에만 남는다.
 - `profiles/*.yaml` 의 `visual_renderer` 는 "계획한 렌더러"이고, 해당 엔진이 없으면 실제 렌더는
   `renderer.name` 으로 돈다(`product_promo`: `clip_kenburns` ↔ `simple_card`). 엔진 연결(Phase 3) 때
   둘을 합쳐도 된다.
