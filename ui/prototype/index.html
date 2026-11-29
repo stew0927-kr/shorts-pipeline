@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>쇼츠 스튜디오 · UI 프로토타입</title>
+  <meta name="description" content="쇼츠 파이프라인용 스튜디오 UI 프로토타입 — 관제실 다크 톤, Vrew식 씬 카드, 캡컷식 모바일 배치">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../components.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- 아이콘 스프라이트 (currentColor 선 아이콘) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l1.7 5.1 5.1 1.7-5.1 1.7L12 16.8l-1.7-5.1L5.2 10l5.1-1.7z" fill="currentColor" stroke="none"/><circle cx="18.6" cy="5.4" r="1.2" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-now" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 15.2a7.6 7.6 0 1 1 14.8 0"/><path d="M12 15.2l3.3-3.7"/><circle cx="12" cy="15.2" r="1.35"/></symbol>
+      <symbol id="i-decide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 13.4 6.7 7a2 2 0 0 1 1.9-1.3h6.8A2 2 0 0 1 17.3 7l2.3 6.4v3.1a2 2 0 0 1-2 2H6.4a2 2 0 0 1-2-2z"/><path d="M4.4 13.4h3.7l1.1 1.9h5.6l1.1-1.9h3.7"/></symbol>
+      <symbol id="i-task" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.2h10.2M9.5 12h10.2M9.5 17.8h10.2"/><path d="M4.2 6.2l1.4 1.4 2.2-2.6M4.2 12l1.4 1.4 2.2-2.6M4.2 17.8l1.4 1.4 2.2-2.6"/></symbol>
+      <symbol id="i-lms" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 5l9 4.5-9 4.5z"/><path d="M7 11.7V16c0 1.7 2.2 3 5 3s5-1.3 5-3v-4.3"/><path d="M21 9.5v5"/></symbol>
+      <symbol id="i-shorts" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.8" width="17.6" height="14.4" rx="4.2"/><path d="M10.3 9.4l4.8 2.6-4.8 2.6z"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h8M16 17h4"/><circle cx="14" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="14" cy="17" r="2"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.4v13.2L19 12z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="5.2" width="3.4" height="13.6" rx="1" fill="currentColor" stroke="none"/><rect x="13.1" y="5.2" width="3.4" height="13.6" rx="1" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5.2v5.8h-5.8"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 7h14.8M9.6 7V5.3c0-.7.5-1.3 1.2-1.3h2.4c.7 0 1.2.6 1.2 1.3V7"/><path d="M6.6 7l.8 12.1a1.5 1.5 0 0 0 1.5 1.4h6.2a1.5 1.5 0 0 0 1.5-1.4L17.4 7"/></symbol>
+      <symbol id="i-language" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 6.2h8.4M8 4v2.2c0 4-1.9 6.5-4 7.6M6.2 10.2c1.2 2.2 3 3.6 5 4.5"/><path d="M12.6 19.2l3.2-8.2 3.2 8.2M14 16.1h3.7"/></symbol>
+      <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 18V6.4l9-2V16"/><circle cx="6.6" cy="18" r="2.6"/><circle cx="15.7" cy="16" r="2.6"/></symbol>
+      <symbol id="i-export" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.8v10.4M8 10.2 12 6.2l4 4"/><path d="M4.8 15.2v3.4A1.6 1.6 0 0 0 6.4 20.2h11.2a1.6 1.6 0 0 0 1.6-1.6v-3.4"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 6.2l11.6 11.6M17.8 6.2 6.2 17.8"/></symbol>
+      <symbol id="i-position" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.8" y="3.8" width="16.4" height="16.4" rx="3.2"/><path d="M7.4 9h9.2M7.4 12h6.2M7.4 15h9.2"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 1.9-.9 1.9-1.9 0-.6-.3-1.1-.3-1.7 0-1 .8-1.7 1.9-1.7h1.3a3.9 3.9 0 0 0 3.9-3.9c0-4.7-3.9-8.4-8.7-8.4z"/><circle cx="7.7" cy="11" r="1"/><circle cx="10.1" cy="7.4" r="1"/><circle cx="14.6" cy="7.6" r="1"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.6 9.4 17 19 7.2"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.2 5.4 3.8 9.8l4.4 4.4"/><path d="M3.8 9.8h9.4a6.2 6.2 0 0 1 0 12.4h-2.6"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 19.8h4L18.6 9.4a2.1 2.1 0 0 0-3-3L5.2 16.8v3z"/><path d="M13.8 6.8l3.4 3.4"/></symbol>
+      <symbol id="i-mobile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.8" width="10" height="18.4" rx="2.6"/><path d="M10.8 18.4h2.4"/></symbol>
+      <symbol id="i-desktop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="4.4" width="18.4" height="12" rx="2.2"/><path d="M9 20h6M12 16.4V20"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 7.4a2 2 0 0 1 2-2h4l2 2h7.2a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-type" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.8h14M12 5.8v12.4M9.2 18.2h5.6"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 3.6h6.6l5 5V20a1.4 1.4 0 0 1-1.4 1.4H6.2A1.4 1.4 0 0 1 4.8 20V5a1.4 1.4 0 0 1 1.4-1.4z"/><path d="M12.6 3.8V9h5"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="app-frame" id="appFrame" data-view="desktop">
+    <div class="frame-hint" aria-hidden="true">모바일 미리보기 · 390 × 844</div>
+
+    <div class="studio-wrap">
+      <div class="studio" id="studio">
+
+        <!-- 좌측: 관제실 플로팅 독 -->
+        <nav class="dock" aria-label="관제실 메뉴">
+          <span class="dock-brand" title="관제실"><svg aria-hidden="true"><use href="#i-spark"></use></svg></span>
+          <button class="dock-item" type="button" title="지금">
+            <svg aria-hidden="true"><use href="#i-now"></use></svg><span>지금</span>
+          </button>
+          <button class="dock-item" type="button" title="결정">
+            <svg aria-hidden="true"><use href="#i-decide"></use></svg><span>결정</span>
+          </button>
+          <button class="dock-item" type="button" title="작업">
+            <svg aria-hidden="true"><use href="#i-task"></use></svg><span>작업</span>
+          </button>
+          <button class="dock-item" type="button" title="LMS">
+            <svg aria-hidden="true"><use href="#i-lms"></use></svg><span>LMS</span>
+          </button>
+          <button class="dock-item" type="button" aria-current="page" title="쇼츠">
+            <svg aria-hidden="true"><use href="#i-shorts"></use></svg><span>쇼츠</span>
+          </button>
+          <span class="dock-divider" aria-hidden="true"></span>
+          <button class="dock-item dock-bottom" type="button" title="설정">
+            <svg aria-hidden="true"><use href="#i-settings"></use></svg><span>설정</span>
+          </button>
+        </nav>
+
+        <!-- 상단 바 -->
+        <header class="topbar">
+          <div class="topbar-title">
+            <h1>쇼츠 스튜디오</h1>
+            <span>story.json · 초안 v3</span>
+          </div>
+          <div class="topbar-chips" aria-label="현재 상태">
+            <span class="chip chip--ok"><i class="dot dot--ok" aria-hidden="true"></i>에이전트 대기</span>
+            <span class="chip" data-optional><b id="chipScenes">3</b>씬 · <b id="chipDur">25.0</b>초</span>
+            <span class="chip" data-optional><i class="dot dot--info" aria-hidden="true"></i>KO / EN</span>
+            <span class="chip" data-optional>1080 × 1920</span>
+            <span class="chip chip--ghost">결정 0</span>
+          </div>
+          <div class="topbar-tools">
+            <button class="btn phone-only" type="button" id="btnScriptSheet">
+              <svg aria-hidden="true"><use href="#i-edit"></use></svg>대본
+            </button>
+            <div class="seg seg-view" role="group" aria-label="화면 미리보기">
+              <button type="button" data-view="desktop" aria-pressed="true">
+                <svg aria-hidden="true"><use href="#i-desktop"></use></svg>웹
+              </button>
+              <button type="button" data-view="mobile" aria-pressed="false">
+                <svg aria-hidden="true"><use href="#i-mobile"></use></svg>모바일
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- 가운데: Vrew식 스크립트 뷰 -->
+        <main class="script" aria-label="스크립트 편집">
+          <header class="script-head">
+            <div class="script-title">
+              <div class="kicker"><span class="dot dot--info" aria-hidden="true"></span>그리스로마 신화 · 자동 생성</div>
+              <h2 id="storyTitle">제우스의 머리에서 태어난 여신</h2>
+              <div class="script-stats">
+                <span><b id="statScenes">3</b>개 씬</span>
+                <span aria-hidden="true">·</span>
+                <span>총 <b id="statDur">25.0</b>초</span>
+                <span aria-hidden="true">·</span>
+                <span id="statLang">한국어 원본 + 영어</span>
+                <span aria-hidden="true">·</span>
+                <span id="saveState">자동 저장됨</span>
+              </div>
+            </div>
+            <div class="script-actions">
+              <div class="seg seg--accent" id="langSeg" role="group" aria-label="대본 언어">
+                <button type="button" data-lang="ko" aria-pressed="true">KO</button>
+                <button type="button" data-lang="en" aria-pressed="false">EN</button>
+              </div>
+              <button class="icon-btn icon-btn--bordered" type="button" id="btnRegenAll" title="모든 컷 다시 뽑기" aria-label="모든 컷 다시 뽑기">
+                <svg aria-hidden="true"><use href="#i-refresh"></use></svg>
+              </button>
+            </div>
+          </header>
+          <div class="script-list" id="sceneList"><!-- JS --></div>
+        </main>
+
+        <!-- 오른쪽: 9:16 프리뷰 + 큰 액션 -->
+        <aside class="rail" aria-label="프리뷰와 작업">
+          <section class="panel preview-panel" aria-label="9:16 미리보기">
+            <div class="preview-head">
+              <span class="label"><svg width="14" height="14" aria-hidden="true"><use href="#i-shorts"></use></svg>프리뷰</span>
+              <span class="scene-now" id="previewScene">02 · 삼킨 예언</span>
+              <span class="spacer"></span>
+              <span class="chip">9:16 · 1080×1920</span>
+            </div>
+
+            <div class="stage-wrap" id="stageWrap">
+              <div class="stage" id="stage" data-sub-hidden="false" data-obj-hidden="false" data-sub-pos="bottom">
+                <div class="stage-art" id="stageArt" aria-hidden="true"><!-- SVG --></div>
+                <button class="obj-hit" type="button" id="objHit" aria-label="오브젝트 선택" aria-haspopup="true"></button>
+                <div class="subtitle" id="subtitle" data-pos="bottom">
+                  <span class="subtitle-text" id="subtitleText" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false">그는 메티스를 통째로 삼켰다.</span>
+                </div>
+              </div>
+
+              <!-- 캔바식 플로팅 툴바 (자막) -->
+              <div class="floatbar" id="floatbar" role="toolbar" aria-label="자막 편집" hidden>
+                <span class="floatbar-label" id="floatbarLabel">자막</span>
+                <button class="floatbar-btn" type="button" data-act="font" aria-label="글자 크기" title="글자 크기">가</button>
+                <button class="floatbar-btn" type="button" data-act="color" aria-label="자막 색" aria-expanded="false" title="자막 색">
+                  <svg aria-hidden="true"><use href="#i-palette"></use></svg>
+                </button>
+                <button class="floatbar-btn" type="button" data-act="pos" aria-label="자막 위치" title="자막 위치">
+                  <svg aria-hidden="true"><use href="#i-position"></use></svg>
+                </button>
+                <span class="floatbar-sep" aria-hidden="true"></span>
+                <button class="floatbar-btn floatbar-btn--danger" type="button" data-act="delete" aria-label="자막 숨기기" title="자막 숨기기">
+                  <svg aria-hidden="true"><use href="#i-trash"></use></svg>
+                </button>
+                <div class="floatbar-palette" id="floatbarPalette" hidden>
+                  <span class="floatbar-label" style="padding-left:2px">색</span>
+                  <span class="swatches" id="floatbarSwatches"></span>
+                </div>
+              </div>
+
+              <!-- 캔바식 플로팅 툴바 (오브젝트) -->
+              <div class="floatbar" id="objbar" role="toolbar" aria-label="오브젝트 편집" hidden>
+                <span class="floatbar-label" id="objbarLabel">달</span>
+                <button class="floatbar-btn" type="button" data-obj-act="scale" aria-label="크기" title="크기">
+                  <svg aria-hidden="true"><use href="#i-type"></use></svg>크기
+                </button>
+                <button class="floatbar-btn" type="button" data-obj-act="pos" aria-label="위치" title="위치">
+                  <svg aria-hidden="true"><use href="#i-position"></use></svg>위치
+                </button>
+                <span class="floatbar-sep" aria-hidden="true"></span>
+                <button class="floatbar-btn floatbar-btn--danger" type="button" data-obj-act="delete" aria-label="오브젝트 숨기기" title="오브젝트 숨기기">
+                  <svg aria-hidden="true"><use href="#i-trash"></use></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="transport">
+              <button class="play-btn" type="button" id="btnPlay" aria-label="재생">
+                <svg aria-hidden="true"><use href="#i-play"></use></svg>
+              </button>
+              <span class="time"><b id="tNow">0:00</b> / <span id="tTotal">0:25</span></span>
+              <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="재생 위치"
+                   aria-valuemin="0" aria-valuemax="25" aria-valuenow="0">
+                <div class="scrub-track"><div class="scrub-fill" id="scrubFill"></div></div>
+                <div class="scrub-marks" id="scrubMarks" aria-hidden="true"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 모바일: 가로 씬 스트립 -->
+          <section class="strip" id="strip" aria-label="씬 스트립"><!-- JS --></section>
+
+          <section class="panel actions-panel" aria-label="이 씬으로 할 일">
+            <div class="actions-head">
+              <span class="label">이 씬으로 할 일</span>
+              <span class="scene-chip" id="actionScene">씬 02 · 삼킨 예언</span>
+            </div>
+            <div class="action-grid">
+              <button class="action-btn action-btn--primary" type="button" id="actCut" data-busy="false">
+                <span class="action-icon" aria-hidden="true">🎨</span>
+                <span class="action-text"><strong>컷 다시 뽑기</strong><span id="actCutSub">papercraft · 2.5D</span></span>
+                <span class="action-progress" aria-hidden="true"><i id="actCutBar"></i></span>
+              </button>
+              <button class="action-btn" type="button" id="actLang">
+                <span class="action-icon" aria-hidden="true">🗣️</span>
+                <span class="action-text"><strong>언어 전환</strong><span id="actLangSub">KO → EN</span></span>
+              </button>
+              <button class="action-btn" type="button" id="actBgm" aria-haspopup="dialog" aria-expanded="false">
+                <span class="action-icon" aria-hidden="true">🎵</span>
+                <span class="action-text"><strong>BGM 비율</strong><span id="actBgmSub">-19 dB · 덕킹</span></span>
+              </button>
+              <button class="action-btn" type="button" id="actExport">
+                <span class="action-icon" aria-hidden="true">🚀</span>
+                <span class="action-text"><strong>MP4 내보내기</strong><span id="actExportSub">1080×1920 · 25.0초</span></span>
+              </button>
+            </div>
+            <div class="palette-row">
+              <span class="label">자막 색</span>
+              <span class="swatches" id="paletteRow"><!-- JS --></span>
+              <span class="chip" id="paletteChip">크림</span>
+            </div>
+          </section>
+        </aside>
+
+        <!-- BGM 팝오버 -->
+        <div class="popover" id="bgmPop" role="dialog" aria-label="BGM 비율" hidden>
+          <h4>BGM 비율</h4>
+          <p class="hint">나레이션이 들어오면 BGM이 자동으로 물러나요.</p>
+          <input class="range" id="bgmRange" type="range" min="0" max="100" value="37" aria-label="BGM 음량">
+          <div class="value"><span>음량</span><b id="bgmValue">-19.0 dB</b></div>
+          <div class="switch-row">
+            <span>말할 때 덕킹</span>
+            <button class="switch" type="button" id="bgmDuck" role="switch" aria-checked="true" aria-label="덕킹"></button>
+          </div>
+        </div>
+
+        <!-- 모바일 대본 시트 -->
+        <div class="scrim" id="sheetScrim" data-open="false"></div>
+        <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" data-open="false">
+          <div class="grabber" aria-hidden="true"></div>
+          <div class="sheet-head">
+            <h3 id="sheetTitle">씬 02 대본</h3>
+            <span class="scene-no" id="sheetNo">scene_02</span>
+            <span class="spacer"></span>
+            <button class="icon-btn" type="button" id="sheetClose" aria-label="닫기">
+              <svg aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+          <div class="sheet-body">
+            <label class="sr-only" for="sheetText">대본</label>
+            <textarea id="sheetText" spellcheck="false"></textarea>
+            <div class="field-row">
+              <span>예상 길이 <b id="sheetDur" style="color:var(--ink-2)">8.0초</b></span>
+              <span id="sheetChars">0자</span>
+            </div>
+          </div>
+          <div class="sheet-foot">
+            <button class="btn btn--quiet" type="button" id="sheetCancel">취소</button>
+            <button class="btn btn--primary" type="button" id="sheetSave">저장</button>
+          </div>
+        </section>
+
+        <!-- 내보내기 대화 상자 -->
+        <div class="scrim" id="exportScrim" data-open="false"></div>
+        <section class="dialog" id="exportDialog" role="dialog" aria-modal="true" aria-labelledby="exportTitle" data-open="false">
+          <div class="dialog-head">
+            <div>
+              <h3 id="exportTitle">MP4 내보내기</h3>
+              <p id="exportSub">ko · 1080×1920 · 30fps · 25.0초</p>
+            </div>
+            <button class="icon-btn dialog-close" type="button" id="exportClose" aria-label="닫기">
+              <svg aria-hidden="true"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+          <div class="export-steps" id="exportSteps"><!-- JS --></div>
+          <div class="export-progress"><i id="exportBar"></i></div>
+          <div class="export-result" id="exportResult">
+            <svg width="20" height="20" aria-hidden="true" style="color:var(--ok)"><use href="#i-check"></use></svg>
+            <div>
+              <div class="file" id="exportFile">output_ko.mp4</div>
+              <div class="spec" id="exportSpec">1080×1920 · 30fps · H.264 · 25.0초</div>
+            </div>
+          </div>
+          <p class="export-note">프로토타입입니다 — 실제 인코딩은 하지 않고, 파이프라인 CLI가 같은 단계로 실행합니다.</p>
+          <div class="dialog-foot">
+            <button class="btn btn--quiet" type="button" id="exportCancel">닫기</button>
+            <button class="btn btn--primary" type="button" id="exportDownload" disabled>폴더 열기</button>
+          </div>
+        </section>
+
+        <div class="toast-layer" id="toastLayer" aria-live="polite" aria-atomic="false"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
