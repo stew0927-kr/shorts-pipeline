@@ -17,20 +17,15 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from . import templates
-from .base import (
+from .contract import (
     DEFAULT_SCENE_COUNT,
     PlannerProvider,
     PlanError,
-    clean_phrase,
-    cta_is_redundant,
-    finalize_plan,
-    localized_subject,
-    normalize_languages,
     scene_count_from,
-    stable_pick,
     target_duration_from,
-    validate_plan,
 )
+from .plan import finalize_plan, validate_plan
+from .text import clean_phrase, cta_is_redundant, localized_subject, normalize_languages, stable_pick
 from .palette import Palette, resolve_palette
 
 

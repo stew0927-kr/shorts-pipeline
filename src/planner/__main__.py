@@ -24,8 +24,9 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from . import PLANNERS, create_planner, palette_names
-from .base import PlanError, plan_to_json
+from .contract import PlanError
 from .palette import get_palette
+from .plan import plan_to_json
 
 
 def build_parser() -> argparse.ArgumentParser:

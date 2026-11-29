@@ -9,6 +9,7 @@
     5. 영상 + 믹스 오디오를 mux 해 최종 파일을 만든다.
 
 모든 외부 실행은 ``src.media`` 를 지난다. 자막은 libass(``ass`` 필터)를 쓴다.
+자막 폭/타임코드 같은 순수 함수는 ``src.subtitles`` 에 있고, 이 모듈은 그것을 조립만 한다.
 """
 
 from __future__ import annotations
@@ -18,18 +19,26 @@ from pathlib import Path
 from typing import Sequence
 
 from ..media import MediaError, escape_filter_path, has_ffmpeg, is_image, probe_duration, run_ffmpeg, silence_wav
-from ..models import NarrationTrack, SceneRender, SubtitleCue
+from ..models import ComposeArtifacts, NarrationTrack, SceneRender, SubtitleCue
 from ..profile import Profile, hex_to_ass, hex_to_rgb
+from ..subtitles import ass_time, display_width, wrap_cue_text  # noqa: F401  (display_width 는 재수출)
+from .base import Composer, ComposerError
 
 
-class ComposeError(RuntimeError):
-    """합성 단계 실패(자막 필터 없음, 클립 길이 불일치, ffmpeg 오류 등)."""
+class ComposeError(ComposerError):
+    """합성 단계 실패(자막 필터 없음, 클립 길이 불일치, ffmpeg 오류 등).
+
+    ``ComposerError`` 를 상속해, 합성기를 바꿔도 호출부의 예외 처리 이름이 같게 유지한다.
+    """
 
 
-class FFmpegComposer:
+class FFmpegComposer(Composer):
+    """ffmpeg + libass 로 자막을 태우고 BGM ducking 까지 하는 기본 합성기."""
+
+    name = "ffmpeg"
+
     def __init__(self, profile: Profile, work_dir: str | Path) -> None:
-        self.profile = profile
-        self.work_dir = Path(work_dir)
+        super().__init__(profile, work_dir)
         self.video_dir = self.work_dir / "video"
         self.audio_dir = self.work_dir / "audio"
         self.subs_dir = self.work_dir / "subs"
@@ -121,7 +130,12 @@ class FFmpegComposer:
         *,
         bgm: str | Path | None = None,
         title: str = "",
-    ) -> Path:
+    ) -> ComposeArtifacts:
+        """장면 클립/나레이션/자막을 합쳐 최종 mp4 를 만들고 산출물 경로를 돌려준다.
+
+        ``last_ass`` / ``last_narration`` / ``last_mix`` 속성은 기존 호출부(및 디버깅)를 위해
+        그대로 채워 둔다. 새 코드는 반환값 ``ComposeArtifacts`` 를 쓰면 된다.
+        """
         if not renders:
             raise ComposeError("합성할 장면이 없습니다.")
         if len(tracks) != len(renders):
@@ -145,7 +159,12 @@ class FFmpegComposer:
         self.last_mix = mix
 
         self._mux(concat_list, mix, ass_path, out_path, total)
-        return out_path
+        return ComposeArtifacts(
+            output_path=out_path,
+            subtitle_path=ass_path,
+            narration_path=narration,
+            mix_path=mix,
+        )
 
     # ------------------------------------------------------------- 장면 클립
     def _normalize_scene(self, render: SceneRender, index: int, duration_s: float) -> Path:
@@ -394,63 +413,9 @@ class FFmpegComposer:
 # ---------------------------------------------------------------------------
 # 순수 함수(테스트 대상)
 # ---------------------------------------------------------------------------
-def ass_time(seconds: float) -> str:
-    """초 -> ASS 타임코드 ``H:MM:SS.cc``."""
-    seconds = max(0.0, float(seconds))
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = seconds % 60
-    whole = int(secs)
-    centis = int(round((secs - whole) * 100))
-    if centis >= 100:
-        centis = 99
-    return f"{hours}:{minutes:02d}:{whole:02d}.{centis:02d}"
-
-
-def display_width(text: str) -> float:
-    """한글/한자/가나는 1.0, 라틴 문자는 0.55 칸으로 세는 어림 폭."""
-    width = 0.0
-    for char in text:
-        code = ord(char)
-        if code < 0x2E80:
-            width += 0.55
-        else:
-            width += 1.0
-    return width
-
-
-def wrap_cue_text(text: str, max_chars_per_line: int, max_lines: int) -> list[str]:
-    """자막 한 덩어리를 줄바꿈한다. ``\\N`` 두 줄을 넘으면 마지막 줄을 말줄임으로 자른다."""
-    text = " ".join((text or "").split())
-    if not text:
-        return [""]
-    max_width = float(max_chars_per_line)
-    lines: list[str] = []
-    current = ""
-    for word in text.split(" "):
-        candidate = f"{current} {word}".strip()
-        if display_width(candidate) <= max_width or not current:
-            if display_width(word) > max_width and not current:
-                chunk = ""
-                for char in word:
-                    if display_width(chunk + char) > max_width and chunk:
-                        lines.append(chunk)
-                        chunk = char
-                    else:
-                        chunk += char
-                current = chunk
-            else:
-                current = candidate
-        else:
-            lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    if len(lines) > max_lines:
-        kept = lines[:max_lines]
-        kept[-1] = kept[-1].rstrip(" ,.;:") + " …"
-        return kept
-    return lines
+# ``ass_time`` / ``display_width`` / ``wrap_cue_text`` 는 ``src.subtitles`` 에 있다.
+# 자막 폭 규칙을 빌드(큐 나누기)와 합성(줄바꿈)이 같이 쓰도록 한곳에 모았다.
+# 위 import 로 이 모듈 이름으로도 그대로 쓸 수 있다(하위 호환).
 
 
 def _ass_text(text: str) -> str:

@@ -4,38 +4,36 @@
     텍스트(언어별) -> TTS(NarrationTrack) -> 장면 길이 확정 -> 자막 큐 -> 렌더(SceneRender)
     -> FFmpeg 합성(자막/BGM/ducking) -> BuildResult
 
-이 파일은 "순서"만 담당한다. 엔진 교체는 ``tts``/``renderer`` 객체를 바꿔 끼우는 것으로 끝난다.
+이 파일은 "순서"만 담당한다. 엔진 교체는 ``tts``/``renderer``/``composer`` 객체를 바꿔
+끼우는 것으로 끝난다(생략하면 프로필과 기본 합성기로 만든다).
+자막 큐 계산은 ``src.subtitles``, 합성은 ``src.composer``, 계약 객체는 ``src.models`` 에 있다.
 """
 
 from __future__ import annotations
 
-import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .composer.ffmpeg_composer import FFmpegComposer, display_width
+from .composer import Composer, create_composer
 from .models import (
     BuildResult,
     NarrationTrack,
+    RenderRequest,
     SceneRender,
     SceneSpec,
     StoryScript,
     SubtitleCue,
-    WordTiming,
     lang_primary,
 )
 from .profile import Profile
 from .providers.renderer import VisualRenderer, create_renderer
-from .providers.renderer.base import RenderRequest
 from .providers.tts import TTSProvider, create_tts
 
-#: 자막 한 덩어리의 최대 표시 폭(줄 폭 x 줄 수)을 넘으면 큐를 쪼갠다.
-MIN_CUE_S = 0.7
-MAX_CUE_GAP_S = 0.55
-
-SENTENCE_END = re.compile(r"[.!?。！？…]['\"”’)\]]*$")
+# 자막 큐 계산은 ``src.subtitles`` 에 있다. 예전 ``from src.pipeline import split_cues`` 를 쓰는
+# 코드가 있어 이름은 여기서도 유지한다(재수출).
+from .subtitles import split_cues  # noqa: F401  (하위 호환 재수출)
 
 
 @dataclass
@@ -68,176 +66,6 @@ class BuildOptions:
 
 
 # ---------------------------------------------------------------------------
-# 자막 타이밍
-# ---------------------------------------------------------------------------
-def split_cues(
-    text: str,
-    duration_s: float,
-    *,
-    offset_s: float = 0.0,
-    words: Sequence[WordTiming] | None = None,
-    max_chars_per_line: int = 16,
-    max_lines: int = 2,
-) -> list[SubtitleCue]:
-    """문장을 자막 큐로 나누고, 단어 타임스탬프가 있으면 그 시간에 맞춘다.
-
-    단어 타임스탬프가 없으면 글자 수 비례로 나눈다(음성 길이는 이미 알고 있으므로 충분히 정확하다).
-    """
-    text = " ".join((text or "").split())
-    if not text or duration_s <= 0:
-        return []
-
-    width_limit = max(8, max_chars_per_line * max_lines)
-    units = _split_units(text, width_limit, max_chars_per_line)
-    spans = _word_spans(text, words) if words else []
-
-    cues: list[SubtitleCue] = []
-    for unit_text, char_start, char_end in units:
-        start = _time_at(char_start, text, duration_s, spans)
-        end = _time_at(char_end, text, duration_s, spans)
-        if end - start < MIN_CUE_S:
-            end = min(duration_s, start + MIN_CUE_S)
-        cues.append(SubtitleCue(round(offset_s + start, 3), round(offset_s + end, 3), unit_text))
-
-    # 겹침/역전 정리 + 마지막 큐가 나레이션 끝을 넘지 않게.
-    cleaned: list[SubtitleCue] = []
-    for index, cue in enumerate(cues):
-        start = max(0.0, cue.start_s - offset_s)
-        end = max(start + MIN_CUE_S * 0.6, cue.end_s - offset_s)
-        if index + 1 < len(cues):
-            next_start = max(0.0, cues[index + 1].start_s - offset_s)
-            end = min(end, next_start)
-        end = min(end, duration_s)
-        if end - start < 0.25:
-            end = min(duration_s, start + 0.25)
-        cleaned.append(SubtitleCue(round(offset_s + start, 3), round(offset_s + end, 3), cue.text))
-    return cleaned
-
-
-def _split_units(text: str, width_limit: float, per_line: int) -> list[tuple[str, int, int]]:
-    """(큐 텍스트, 시작 글자 인덱스, 끝 글자 인덱스) 목록.
-
-    문장 -> 줄(``per_line`` 폭) -> 큐(``max_lines`` 줄) 순으로 묶는다. 합성기의 줄바꿈과
-    같은 규칙을 쓰기 때문에, 큐가 두 줄을 넘어 말줄임으로 잘리는 일이 거의 없다.
-    """
-    max_lines = max(1, int(round(width_limit / max(1, per_line))))
-    units: list[tuple[str, int, int]] = []
-    cursor = 0
-    for sentence in _sentences(text):
-        start = text.index(sentence, cursor)
-        cursor = start + len(sentence)
-        lines = _wrap_lines(sentence, per_line)
-        group: list[tuple[str, int, int]] = []
-        for line in lines:
-            if group and len(group) >= max_lines:
-                units.append(_join_group(group, start))
-                group = []
-            group.append(line)
-        if group:
-            units.append(_join_group(group, start))
-    return [unit for unit in units if unit[0].strip()]
-
-
-def _join_group(group: list[tuple[str, int, int]], base: int = 0) -> tuple[str, int, int]:
-    offset = base + group[0][1]
-    last = group[-1]
-    text = " ".join(line for line, _, _ in group)
-    return (text, offset, base + last[2])
-
-
-def _sentences(text: str) -> list[str]:
-    """문장부호 뒤에 공백이나 끝이 올 때만 문장을 끊는다(소수점·약어 오분할 방지)."""
-    out: list[str] = []
-    current = ""
-    for index, char in enumerate(text):
-        current += char
-        if char in ".!?。！？…":
-            following = text[index + 1] if index + 1 < len(text) else ""
-            if following == "" or following.isspace():
-                if SENTENCE_END.search(current.strip()):
-                    out.append(current.strip())
-                    current = ""
-    if current.strip():
-        out.append(current.strip())
-    return [sentence for sentence in out if sentence]
-
-
-def _wrap_lines(text: str, per_line: float) -> list[tuple[str, int, int]]:
-    """폭 제한에 맞춰 줄을 나눈다: (줄 텍스트, 원문 내 시작, 끝)."""
-    lines: list[tuple[str, int, int]] = []
-    words: list[tuple[str, int, int]] = []
-    for match in re.finditer(r"\S+", text):
-        word = match.group(0)
-        start = match.start()
-        if display_width(word) > per_line:
-            # 공백 없는 긴 토큰은 글자 단위로 쪼갠다.
-            chunk = ""
-            chunk_start = start
-            for index, char in enumerate(word):
-                if display_width(chunk + char) > per_line and chunk:
-                    lines.append((chunk, chunk_start, chunk_start + index))
-                    chunk = char
-                    chunk_start = start + index
-                else:
-                    chunk += char
-            if chunk:
-                lines.append((chunk, chunk_start, start + len(word)))
-            continue
-        candidate = " ".join([w for w, _, _ in words] + [word])
-        if words and display_width(candidate) > per_line:
-            lines.append((" ".join(w for w, _, _ in words), words[0][1], words[-1][2]))
-            words = [(word, start, start + len(word))]
-        else:
-            words.append((word, start, start + len(word)))
-    if words:
-        lines.append((" ".join(w for w, _, _ in words), words[0][1], words[-1][2]))
-    return lines
-
-
-def _word_spans(text: str, words: Sequence[WordTiming]) -> list[tuple[int, int, float, float]]:
-    """단어 타임스탬프를 원문 글자 구간에 맞춘다: (시작 글자, 끝 글자, 시작 초, 끝 초)."""
-    spans: list[tuple[int, int, float, float]] = []
-    cursor = 0
-    for word in words:
-        token = (word.word or "").strip()
-        if not token:
-            continue
-        index = text.find(token, cursor)
-        if index < 0:
-            index = text.find(token)
-        if index < 0:
-            continue
-        end = index + len(token)
-        spans.append((index, end, float(word.start_s), float(word.end_s)))
-        cursor = end
-    return spans
-
-
-def _time_at(char_index: int, text: str, duration_s: float, spans: Sequence[tuple[int, int, float, float]]) -> float:
-    """원문 글자 위치 -> 초. 단어 내부는 선형 보간, 단어 밖은 가장 가까운 단어 경계."""
-    if not spans:
-        cleaned = sum(1 for c in text if not c.isspace()) or 1
-        before = sum(1 for c in text[:char_index] if not c.isspace())
-        return duration_s * before / cleaned
-    if char_index <= spans[0][0]:
-        return max(0.0, spans[0][2])
-    if char_index >= spans[-1][1]:
-        return min(duration_s, spans[-1][3])
-    for start, end, t_start, t_end in spans:
-        if start <= char_index <= end:
-            span = max(1, end - start)
-            ratio = (char_index - start) / span
-            return t_start + (t_end - t_start) * ratio
-    previous = spans[0]
-    for span in spans:
-        if span[1] <= char_index:
-            previous = span
-        else:
-            break
-    return previous[3]
-
-
-# ---------------------------------------------------------------------------
 # 빌드
 # ---------------------------------------------------------------------------
 def output_path_for(script: StoryScript, profile: Profile, lang: str, out_dir: Path) -> Path:
@@ -252,8 +80,15 @@ def build_language(
     *,
     tts: TTSProvider | None = None,
     renderer: VisualRenderer | None = None,
+    composer: Composer | None = None,
     options: BuildOptions | None = None,
 ) -> BuildResult:
+    """한 언어를 빌드한다.
+
+    엔진 주입: ``tts`` / ``renderer`` / ``composer`` 를 주면 그 객체를 쓰고, 생략하면
+    프로필(``profile.tts.provider``, ``profile.renderer.name``)과 기본 합성기(ffmpeg)로 만든다.
+    테스트·실험에서 가짜 엔진을 끼울 때 이 인자만 쓰면 된다.
+    """
     options = options or BuildOptions()
     log = options.log
     tts = tts or create_tts(profile.tts.provider, profile.tts)
@@ -368,10 +203,11 @@ def build_language(
     for index, (plan, request) in enumerate(zip(plans, requests)):
         log(f"[{lang}] 렌더: {plan.scene.id} ({plan.duration_s:.2f}s)")
         plan.render = renderer.render(request)
-        if plan.render.meta.get("fallback"):
+        if plan.render.used_fallback:
+            # 어탭터별 meta 키를 읽지 않고, 렌더러가 계약 필드에 남긴 폴백 사실만 본다.
             warnings.append(
-                f"{plan.scene.id}: papercraft 대신 '{plan.render.meta['fallback']}' 로 렌더했습니다 "
-                f"({plan.render.meta.get('papercraft_error') or plan.render.meta.get('papercraft_unavailable')})"
+                f"{plan.scene.id}: '{plan.render.requested_renderer}' 대신 "
+                f"'{plan.render.renderer}' 로 렌더했습니다 ({plan.render.fallback_reason})"
             )
 
     bgm = options.bgm
@@ -379,10 +215,10 @@ def build_language(
         script_bgm = script.bgm_for(lang)
         if script_bgm:
             bgm = _resolve_relative(Path(script_bgm), [Path.cwd()])
-    composer = FFmpegComposer(profile, work_dir)
+    composer = composer or create_composer(profile=profile, work_dir=work_dir)
     out_path = output_path_for(script, profile, lang, out_dir)
     log(f"[{lang}] 합성: {out_path}")
-    composer.compose(
+    artifacts = composer.compose(
         [plan.render for plan in plans if plan.render],
         [plan.track for plan in plans if plan.track],
         cues,
@@ -394,11 +230,11 @@ def build_language(
     result = BuildResult(
         script_slug=script.slug,
         lang=lang,
-        output_path=out_path,
+        output_path=artifacts.output_path,
         duration_s=total,
-        subtitle_path=composer.last_ass,
-        narration_path=composer.last_narration,
-        mix_path=composer.last_mix,
+        subtitle_path=artifacts.subtitle_path,
+        narration_path=artifacts.narration_path,
+        mix_path=artifacts.mix_path,
         scenes=[plan.render for plan in plans if plan.render],
         cues=cues,
         warnings=warnings,
@@ -417,13 +253,24 @@ def build(
     *,
     tts: TTSProvider | None = None,
     renderer: VisualRenderer | None = None,
+    composer: Composer | None = None,
     options: BuildOptions | None = None,
 ) -> list[BuildResult]:
     """여러 언어를 한 번에 빌드한다(같은 스크립트, 같은 프로필, 언어만 다르게)."""
     languages = list(langs or script.languages)
     results = []
     for lang in languages:
-        results.append(build_language(script, profile, lang, tts=tts, renderer=renderer, options=options))
+        results.append(
+            build_language(
+                script,
+                profile,
+                lang,
+                tts=tts,
+                renderer=renderer,
+                composer=composer,
+                options=options,
+            )
+        )
     return results
 
 

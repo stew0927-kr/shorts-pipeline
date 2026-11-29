@@ -7,90 +7,27 @@
     RenderRequest --render_still--> still.png
                   --render_clip--> clip.mp4   (기본 구현: 스틸 -> 켄번즈)
                   --render------> SceneRender
+
+계약 객체 ``RenderRequest`` / ``SceneRender`` 는 ``src.models`` 에 있다(모든 단계가
+같은 규격을 보도록). 이 모듈에는 인터페이스와 폴백 가능한 기본 구현만 둔다.
+
+    class MyImageApiRenderer(VisualRenderer):
+        name = "image_api"
+        def render_still(self, req: RenderRequest) -> Path: ...
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ...media import MediaError, find_ffmpeg, has_ffmpeg, still_to_clip
-from ...models import SceneRender, SceneSpec
-from ...profile import Profile
+from ...models import RenderRequest, SceneRender
 
 
 class RendererError(RuntimeError):
     """렌더러 실행 실패(폰트 없음, papercraft 미설치, ffmpeg 실패 등)."""
-
-
-@dataclass
-class RenderRequest:
-    """렌더러에게 넘기는 한 장면의 모든 재료."""
-
-    scene: SceneSpec
-    lang: str
-    duration_s: float
-    out_dir: Path
-    size: tuple[int, int] = (1080, 1920)
-    fps: int = 30
-    palette: dict[str, str] = field(default_factory=dict)
-    script_title: str = ""
-    index: int = 0
-    total: int = 1
-    make_clip: bool = True
-    subtitle_text: str = ""
-    fallback_lang: str = "ko"
-    options: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def width(self) -> int:
-        return self.size[0]
-
-    @property
-    def height(self) -> int:
-        return self.size[1]
-
-    @property
-    def slug(self) -> str:
-        return f"{self.index + 1:02d}_{self.scene.id}"
-
-    def out_path(self, suffix: str) -> Path:
-        self.out_dir.mkdir(parents=True, exist_ok=True)
-        return self.out_dir / f"{self.slug}_{self.lang}{suffix}"
-
-    @classmethod
-    def from_profile(
-        cls,
-        scene: SceneSpec,
-        lang: str,
-        duration_s: float,
-        out_dir: Path,
-        profile: Profile,
-        *,
-        script_title: str = "",
-        index: int = 0,
-        total: int = 1,
-        make_clip: bool = True,
-        subtitle_text: str = "",
-    ) -> "RenderRequest":
-        return cls(
-            scene=scene,
-            lang=lang,
-            duration_s=duration_s,
-            out_dir=out_dir,
-            size=profile.size,
-            fps=profile.video.fps,
-            palette=profile.palette_with_defaults(),
-            script_title=script_title,
-            index=index,
-            total=total,
-            make_clip=make_clip,
-            subtitle_text=subtitle_text,
-            fallback_lang=profile.default_lang,
-            options=dict(profile.renderer.options),
-        )
 
 
 class VisualRenderer(ABC):
@@ -134,6 +71,13 @@ class VisualRenderer(ABC):
             raise RendererError(str(exc)) from exc
 
     def render(self, req: RenderRequest) -> SceneRender:
+        """기본 흐름: 스틸 -> (옵션) 클립 -> SceneRender.
+
+        폴백(예: 스킬 미설치 시 다른 렌더러로 그리기)이 필요한 어댑터는 이 메서드를
+        오버라이드하되, 결과에 ``requested_renderer`` 와 ``fallback_reason`` 을 채워
+        파이프라인이 폴백 사실을 경고로 남길 수 있게 한다(파이프라인은 어댑터별 meta 키를
+        읽지 않는다).
+        """
         still = self.render_still(req)
         clip: Path | None = None
         if req.make_clip:
@@ -152,3 +96,11 @@ class VisualRenderer(ABC):
                 "ffmpeg": find_ffmpeg(),
             },
         )
+
+
+__all__ = [
+    "RenderRequest",
+    "RendererError",
+    "SceneRender",
+    "VisualRenderer",
+]

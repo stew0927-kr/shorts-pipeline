@@ -3,9 +3,9 @@
 ``POST /api/projects/{id}/render`` 는 즉시 ``job_id`` 를 돌려주고, 실제 렌더는 이 모듈의
 워커 스레드에서 돈다. 진행 상황은 ``GET /api/jobs/{job_id}`` 로 본다.
 
-파이프라인(``src.pipeline``)이 없을 때
-    이 저장소의 ``main`` 에는 아직 파이프라인 코드가 없다. 그럴 때 요청을 실패로 돌려세우지
-    않고, 상태를 ``unavailable`` 로 마감하며 이유와 해결 방법을 ``message`` 에 담는다.
+파이프라인(``src.pipeline``)을 쓸 수 없거나 모의 모드일 때
+    서버만 있는 브랜치이거나 ``SHORTS_RENDER_MODE=mock`` 이면 요청을 실패로 돌려세우지 않고,
+    상태를 ``unavailable`` 로 마감하며 이유와 해결 방법을 ``message`` 에 담는다.
     (영상이 만들어진 것처럼 보이는 ``succeeded`` 는 절대 쓰지 않는다.)
     ``SHORTS_RENDER_MODE=pipeline`` 으로 고정하면 이 폴백 없이 실패로 끝난다.
 
@@ -42,9 +42,9 @@ MODE_MOCK = "mock"
 MODES = (MODE_AUTO, MODE_PIPELINE, MODE_MOCK)
 
 MOCK_MESSAGE = (
-    "실제 파이프라인 모듈(src.pipeline)이 없어 모의(mock) 잡으로 마감했습니다. "
-    "영상 파일은 만들어지지 않았습니다. 파이프라인 코드가 있는 브랜치(예: feat/initial-pipeline)에서 "
-    "서버를 띄우면 같은 요청이 실제 렌더로 처리됩니다."
+    "실제 파이프라인 모듈(src.pipeline)을 찾지 못했거나 모의(mock) 모드라 모의 잡으로 마감했습니다. "
+    "영상 파일은 만들어지지 않았습니다. 파이프라인 코드가 있는 저장소 루트에서 서버를 띄우거나 "
+    "SHORTS_RENDER_MODE=pipeline 으로 실행하면 같은 요청이 실제 렌더로 처리됩니다."
 )
 
 PIPELINE_MISSING_MESSAGE = (

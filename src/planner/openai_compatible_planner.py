@@ -46,19 +46,16 @@ from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 from . import prompts, templates
-from .base import (
+from .contract import (
     DEFAULT_SCENE_COUNT,
     PlannerConfigError,
     PlannerProvider,
     PlanError,
-    build_title,
-    clean_phrase,
-    finalize_plan,
-    normalize_languages,
     scene_count_from,
     target_duration_from,
-    validate_plan,
 )
+from .plan import finalize_plan, validate_plan
+from .text import build_title, clean_phrase, normalize_languages
 from .palette import Palette, resolve_palette
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
