@@ -316,7 +316,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 후킹 문장 템플릿(톤별·언어별) | `src/planner/hooks.py` | `TONES`, `HOOK_TEXT_MAX_CHARS` |
 | 렌더 배치 기본값(자막 위치·블러 영역) | `profiles/*.yaml` 의 `layout` | `subtitle_y`, `blur_original_subtitles`, `blur_box` |
 | 렌더 배치 규칙(범위·기본 영역·필드 이름) | `src/models.py` ↔ `src/server/schema.py` | `DEFAULT_SUBTITLE_Y`, `DEFAULT_BLUR_BOX`, `RENDER_LAYOUT_FIELDS` |
-| 문장 캐시 위치 | `SHORTS_TTS_CACHE_DIR` 또는 `projects/{id}/tts_cache` | `index.json` + 오디오 조각 |
+| 문장 캐시 위치 | `SHORTS_TTS_CACHE_DIR` 또는 `projects/{id}/tts_cache` | `index.json` + 오디오 조각. 상한(`max_entries`)을 넘으면 LRU 로 정리, `provider.prune()` 로 수동 정리 |
 | 이야기 톤(색 역할·조명·BGM·소품·모티프) | `presets/myth_palettes.yaml` | `palette: greek_olympus` |
 | 대본 문장·카메라 어휘·고유명사 | `src/planner/templates.py` | `TEMPLATES`, `CAMERA_MOVES`, `GLOSSARY` |
 | 플래너 기본값(5~6컷, 32/38초, 비트 가중치) | `src/planner/contract.py` | `DEFAULT_SCENE_COUNT`, `DEFAULT_DURATION_S`, `ROLE_WEIGHT` |
@@ -335,6 +335,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `SHORTS_PLANNER_MODEL` | `openai_compatible_planner.py` | 없음 / `https://api.openai.com/v1` / `gpt-4o-mini` |
 | `SHORTS_PROJECTS_DIR` | `src/server/store.py` | `<repo>/projects` |
 | `SHORTS_TTS_CACHE_DIR` | `cached_sentence_tts.py` | 프로젝트 폴더(`projects/{id}/tts_cache`) — 프로필 단독 렌더일 때만 이 값을 본다 |
+| `SHORTS_TTS_CACHE_MAX_ENTRIES` | `cached_sentence_tts.py` | `2000` (넘으면 오래 안 쓴 문장부터 파일까지 삭제, 0 이하면 무제한) |
+| `SHORTS_TTS_RETRIES` / `SHORTS_TTS_RETRY_DELAY` | `cached_sentence_tts.py` | `2` / `0.5`초 (일시 오류 지수 백오프 재시도, 총 3회) |
 | `SHORTS_RENDER_MODE` | `src/server/jobs.py` | `auto` (`pipeline` / `mock` 로 고정 가능) |
 | `SHORTS_RENDER_WORKERS` | `src/server/jobs.py` | `2` (동시 렌더 수, 1~16) |
 | `SHORTS_KEEP_WORK` | `src/server/jobs.py` | `1` (0 이면 렌더 뒤 `build/{job_id}` 중간물 삭제) |

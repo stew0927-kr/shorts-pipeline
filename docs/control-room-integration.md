@@ -372,6 +372,8 @@ if decision.approved:
   이력 확인). 동시 렌더는 `SHORTS_RENDER_WORKERS`(기본 2)로 제한되고, 작업 폴더는 잡마다
   `projects/{id}/build/{job_id}` 로 분리된다.
 * 렌더 산출물 경로: `projects/{id}/build/{job_id}`(중간물), `projects/{id}/output`(mp4).
+  빌드가 실패하면 그 잡의 중간물은 정리되고(`BuildOptions.clean_on_failure` 기본 on), 취소된 잡의 작업 폴더도 지운다.
+  `SHORTS_KEEP_WORK=0` 이면 성공한 잡도 중간물을 남기지 않는다.
 
 ---
 

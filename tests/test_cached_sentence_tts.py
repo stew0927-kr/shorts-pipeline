@@ -346,3 +346,60 @@ def test_paragraph_synthesis_returns_words(tmp_path: Path) -> None:
     track = provider.synthesize("한 문단 예시입니다.", "ko", tmp_path / "a.wav")
     assert track.words and track.words[0].word == "한"
     assert track.words[-1].end_s <= track.duration_s + 0.001
+
+
+# ---------------------------------------------------------------------------
+# 재시도·캐시 상한 (P1-4)
+# ---------------------------------------------------------------------------
+class FlakyTTS(SilentTTSProvider):
+    """처음 N번 실패하고 그 뒤 성공하는 스텁(레이트리밋 흉내)."""
+
+    name = "flaky"
+
+    def __init__(self, failures: int = 2) -> None:
+        super().__init__()
+        self.failures = failures
+        self.calls = 0
+
+    def synthesize(self, text, lang, out_path, **kwargs):  # type: ignore[override]
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise TTSError(f"일시 오류 {self.calls}")
+        return super().synthesize(text, lang, out_path, **kwargs)
+
+
+def test_transient_tts_errors_are_retried(tmp_path: Path) -> None:
+    inner = FlakyTTS(failures=2)
+    provider = _provider(tmp_path, inner=inner, retries=2, retry_delay_s=0)
+    timings = provider.synthesize_sentences(["재시도 문장입니다."], "ko", tmp_path / "out")
+    assert inner.calls == 3  # 2번 실패 + 1번 성공
+    assert timings[0].duration_s > 0
+    assert Path(timings[0].audio_path).is_file()
+
+
+def test_tts_retry_gives_up_after_the_configured_attempts(tmp_path: Path) -> None:
+    inner = FlakyTTS(failures=99)
+    provider = _provider(tmp_path, inner=inner, retries=2, retry_delay_s=0)
+    with pytest.raises(TTSError):
+        provider.synthesize_sentences(["끝내 실패하는 문장."], "ko", tmp_path / "out")
+    assert inner.calls == 3
+
+
+def test_cache_is_pruned_to_the_entry_limit(tmp_path: Path) -> None:
+    provider = _provider(tmp_path, max_entries=2)
+    assert provider.cache_stats()["max_entries"] == 2
+    provider.synthesize_sentences(["첫 문장.", "둘째 문장.", "셋째 문장."], "ko", tmp_path / "out")
+
+    index = json.loads((tmp_path / "cache" / "index.json").read_text(encoding="utf-8"))
+    assert len(index["entries"]) == 2
+    texts = {entry["text"] for entry in index["entries"].values()}
+    assert "첫 문장." not in texts  # 가장 오래된 문장부터 지운다
+    assert texts == {"둘째 문장.", "셋째 문장."}
+    assert len(list((tmp_path / "cache").glob("*.wav"))) == 2
+
+    stats = provider.cache_stats()
+    assert stats["sentences"] == 2 and stats["bytes"] > 0
+
+    # 명시적으로 더 줄일 수도 있다(운영/디스크 관리).
+    pruned = provider.prune(limit=1)
+    assert pruned["removed"] == 1 and pruned["sentences"] == 1
