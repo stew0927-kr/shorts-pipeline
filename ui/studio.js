@@ -1788,6 +1788,7 @@
     succeeded: { label: "완료", tone: "ok", terminal: true },
     failed: { label: "실패", tone: "danger", terminal: true },
     unavailable: { label: "엔진 없음", tone: "wait", terminal: true },
+    cancelled: { label: "취소됨", tone: "wait", terminal: true },
     done: { label: "완료", tone: "ok", terminal: true },
   };
 
