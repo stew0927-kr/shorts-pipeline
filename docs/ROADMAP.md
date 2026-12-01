@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-01) | **P0 4/5 · P1 4/9 · P2 0/8** — PR #9~#14 병합 · `207 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 4/9 · P2 0/8** — PR #9~#15 병합 · `212 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -93,7 +93,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: 소재를 쓰면 `scenes[].asset` 이 저장되고, 미리보기가 실제 소재(이미지/영상)를
               보여 주며, 소재 목록을 서버(`GET …/assets?dir=`)에서 받아 올 수 있다(테스트 3개).
   - 검증: `python -m pytest tests/test_episode_api.py -q -k asset`
-- [ ] **P0-4** 동시 렌더가 같은 작업 폴더를 덮어쓰고, 취소·타임아웃이 없다
+- [x] **P0-4** 동시 렌더가 같은 작업 폴더를 덮어쓰고, 취소·타임아웃이 없다 — PR #15 · `c244f4a`
   - 대상: `src/server/jobs.py`(무제한 스레드, `build/` 고정), `src/composer/ffmpeg_composer.py`(고정 파일명),
           `src/providers/renderer/papercraft_adapter.py`(timeout 없음)
   - 완료 기준: 동시 렌더가 서로 다른 작업 폴더를 쓰고, `DELETE /api/jobs/{id}` 가 대기/실행 잡을
@@ -191,3 +191,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P0-1 ③ 문장 편집 저장·렌더 반영 | #12 | `e54f7c3` | 2026-12-01 | 203 passed |
 | P0-2 ② 소재 → 씬 asset·업로드 | #13 | `02077f5` | 2026-12-01 | 206 passed |
 | P1-6 문서 정정(도구 6종·엔드포인트 21개) | #14 | `a6c4c6d` | 2026-12-01 | 207 passed |
+| P0-4 동시 렌더 격리·취소·타임아웃·잡 영속화 | #15 | `c244f4a` | 2026-12-02 | 212 passed |
