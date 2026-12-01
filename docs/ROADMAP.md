@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 4/9 · P2 0/8** — PR #9~#15 병합 · `212 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 6/9 · P2 0/8** — PR #9~#16 병합 · `216 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -108,12 +108,12 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: `src/providers/tts/cached_sentence_tts.py`, `src/models.py`(`SentenceTiming`)
   - 완료 기준: 캐시 경로에서도 `SentenceTiming.words` 가 채워져 자막이 글자 수 비례로 떨어지지 않는다(테스트 2개).
   - 검증: `python -m pytest tests/test_cached_sentence_tts.py -q -k words`
-- [ ] **P1-2** 서버 잡의 실제 렌더 실행 경로(`_render_with_pipeline`)가 테스트로 검증되지 않는다
+- [x] **P1-2** 서버 잡의 실제 렌더 실행 경로(`_render_with_pipeline`)가 테스트로 검증되지 않는다 — PR #16 · `10f0e4f`
   - 대상: `src/server/jobs.py`, `tests/`
   - 완료 기준: `tmp_path` 프로젝트 + 축소 프로필 + `silent` TTS 로 잡이 `succeeded` 될 때까지 폴링하는
               테스트가 있다(실측 5초 안팎).
   - 검증: `python -m pytest tests/test_server_smoke.py -q -k pipeline_render`
-- [ ] **P1-3** 실패가 편 상태("막힘")로 이어지지 않는다
+- [x] **P1-3** 실패가 편 상태("막힘")로 이어지지 않는다 — PR #16 · `10f0e4f`
   - 대상: `src/server/jobs.py`, `src/server/store.py`
   - 완료 기준: 사람이 풀어야 하는 실패(엔진/렌더/설정)면 `episode.status=blocked` +
               `blocked_reason` 요약이 저장되고, 홈의 "막힌 편" 배너에 잡힌다(테스트 2개).
@@ -192,3 +192,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P0-2 ② 소재 → 씬 asset·업로드 | #13 | `02077f5` | 2026-12-01 | 206 passed |
 | P1-6 문서 정정(도구 6종·엔드포인트 21개) | #14 | `a6c4c6d` | 2026-12-01 | 207 passed |
 | P0-4 동시 렌더 격리·취소·타임아웃·잡 영속화 | #15 | `c244f4a` | 2026-12-02 | 212 passed |
+| P1-2·P1-3 실제 렌더 경로 테스트 · 실패→막힘 | #16 | `10f0e4f` | 2026-12-02 | 216 passed |
