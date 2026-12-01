@@ -370,5 +370,91 @@ class EndToEndTests(unittest.TestCase):
                 self.assertTrue(scene.clip_path and Path(scene.clip_path).exists())
 
 
+# ---------------------------------------------------------------------------
+# 렌더러 선택이 visual_renderer 를 따르는가 (P1-7) · 없는 BGM 경로 경고 (P1-8)
+# ---------------------------------------------------------------------------
+def _zeus_script():
+    return StoryScript.from_json(EXAMPLE)
+
+
+def _dry_options(tmp: str) -> BuildOptions:
+    return BuildOptions(dry_run=True, out_dir=Path(tmp) / "out", work_dir=Path(tmp) / "work", log=lambda *_: None)
+
+
+class RendererSelectionTests(unittest.TestCase):
+    def test_visual_renderer_decides_which_renderer_is_created(self) -> None:
+        """``visual_renderer`` 가 있으면 ``renderer.name`` 이 아니라 그 이름으로 렌더러를 만든다."""
+        from src.providers.renderer.base import RendererError
+
+        profile = tiny_profile(replace(load_profile("default"), visual_renderer="video_api"))
+        self.assertEqual(profile.renderer.name, "simple_card")
+        self.assertEqual(profile.renderer_name, "video_api")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(RendererError) as ctx:
+                build_language(_zeus_script(), profile, "ko", options=_dry_options(tmp))
+        self.assertIn("video_api", str(ctx.exception))
+
+    def test_visual_renderer_name_is_used_and_reported(self) -> None:
+        profile = tiny_profile(replace(load_profile("default"), visual_renderer="clip_kenburns"))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build_language(_zeus_script(), profile, "ko", options=_dry_options(tmp))
+        joined = " ".join(result.warnings)
+        self.assertIn("visual_renderer 'clip_kenburns'", joined)
+        self.assertIn("renderer.name 'simple_card'", joined)
+
+    def test_matching_renderer_name_adds_no_warning(self) -> None:
+        profile = tiny_profile(replace(load_profile("default"), visual_renderer="simple_card"))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build_language(_zeus_script(), profile, "ko", options=_dry_options(tmp))
+        self.assertNotIn("visual_renderer", " ".join(result.warnings))
+
+    def test_injected_renderer_is_not_overridden_by_profile(self) -> None:
+        from src.providers.renderer import create_renderer
+
+        profile = tiny_profile(replace(load_profile("default"), visual_renderer="clip_kenburns"))
+        injected = create_renderer("simple_card", profile.renderer)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build_language(
+                _zeus_script(), profile, "ko", renderer=injected, options=_dry_options(tmp)
+            )
+        self.assertNotIn("visual_renderer", " ".join(result.warnings))
+
+
+class BgmResolutionTests(unittest.TestCase):
+    def test_missing_script_bgm_warns_instead_of_silence(self) -> None:
+        raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        raw["bgm"] = {"ko": "no-such-folder/no-such-bgm.mp3"}
+        script = StoryScript.from_dict(raw)
+        profile = tiny_profile(load_profile("default"))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build_language(script, profile, "ko", options=_dry_options(tmp))
+        joined = " ".join(result.warnings)
+        self.assertIn("BGM 파일을 찾지 못해 넣지 않았습니다: no-such-folder/no-such-bgm.mp3", joined)
+
+    def test_missing_requested_bgm_warns_with_that_path(self) -> None:
+        profile = tiny_profile(load_profile("default"))
+        with tempfile.TemporaryDirectory() as tmp:
+            options = replace(_dry_options(tmp), bgm=Path("/no/such/theme.mp3"))
+            result = build_language(_zeus_script(), profile, "ko", options=options)
+        self.assertIn("/no/such/theme.mp3", " ".join(result.warnings))
+
+    def test_existing_bgm_is_passed_through(self) -> None:
+        profile = tiny_profile(load_profile("default"))
+        with tempfile.TemporaryDirectory() as tmp:
+            bgm = Path(tmp) / "theme.mp3"
+            bgm.write_bytes(b"\x00")
+            options = replace(_dry_options(tmp), bgm=bgm)
+            result = build_language(_zeus_script(), profile, "ko", options=options)
+        self.assertNotIn("BGM 파일을 찾지 못해", " ".join(result.warnings))
+
+    def test_cli_rejects_missing_bgm_before_render(self) -> None:
+        from src.cli import _cmd_build, build_parser
+
+        args = build_parser().parse_args(
+            ["build", "--script", str(EXAMPLE), "--dry-run", "--bgm", "/no/such/bgm.mp3"]
+        )
+        self.assertEqual(_cmd_build(args), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -486,3 +486,29 @@ def test_mcp_stdio_server(tmp_path: Path) -> None:
     assert payload["project"]["scene_count"] == 1
     assert (tmp_path / "projects" / payload["project"]["id"] / "story.json").is_file()
     assert lines[3]["result"]["isError"] is True
+
+
+# ---------------------------------------------------------------------------
+# requirements-server.txt 만 설치한 배포에서도 프로필 API 가 살아 있는가 (P1-5)
+# ---------------------------------------------------------------------------
+def test_server_requirements_include_pyyaml() -> None:
+    """``/api/profiles``·``/api/tts-sync`` 는 ``src/profile.py``(import yaml) 를 쓴다.
+
+    서버 요구사항에 PyYAML 이 빠지면 서버만 설치한 배포에서 그 두 엔드포인트가 503 이 된다.
+    """
+    profile_source = (ROOT / "src" / "profile.py").read_text(encoding="utf-8")
+    assert "import yaml" in profile_source  # 이유: 이 import 가 요구사항의 근거다
+
+    text = (ROOT / "requirements-server.txt").read_text(encoding="utf-8")
+    packages = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name = line.split("==")[0].split(">=")[0].split("<")[0].split(";")[0].strip().lower()
+        if name:
+            packages.add(name)
+    assert "pyyaml" in packages
+    # 렌더 전용(Pillow)은 주석으로만 남겨 서버 배포를 가볍게 둔다.
+    assert "pillow" not in packages
+    assert "#   pillow" in text

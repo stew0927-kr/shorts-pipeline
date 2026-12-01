@@ -277,7 +277,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 새 TTS 엔진(유료 포함) | `src/providers/tts/my_tts.py` (`TTSProvider` 상속, `synthesize` 구현) | `src/providers/tts/__init__.py` 의 `PROVIDERS` 에 한 줄 | 자막·렌더·합성. 프로필의 `tts.provider` 값만 바꾼다 |
 | 문장 캐시를 다른 엔진에 쓵기 | 없음 — 프로필에 `tts.provider: cached_sentence` + `tts.inner: <엔진>` | 없음(이미 등록됨) | 캐시·타임코드 로직. 안쪽 엔진만 교체된다 |
 | 새 후킹 톤/언어 | `src/planner/hooks.py` 의 `TONES` 에 `"<tone>": {"ko": (...), "en": (...)}` 추가 | 없음 | 서버·UI. 프로필의 `planner_tone` 만 바꾸면 선택된다 |
-| 새 비주얼 렌더러(이미지 API 등) | `src/providers/renderer/my_renderer.py` (`render_still` 만 구현해도 동작) | `src/providers/renderer/__init__.py` 의 `RENDERERS` 에 한 줄 | TTS·자막·합성. `--renderer` 또는 프로필 `renderer.name` |
+| 새 비주얼 렌더러(이미지 API 등) | `src/providers/renderer/my_renderer.py` (`render_still` 만 구현해도 동작) | `src/providers/renderer/__init__.py` 의 `RENDERERS` 에 한 줄 | TTS·자막·합성. `--renderer` 또는 프로필 `visual_renderer`/`renderer.name` |
 | 키 없이 움직이는 컷 | 없음 — 이미 있는 `clip_kenburns` | 프로필 `renderer.name: clip_kenburns` | TTS·자막·합성. 움직임은 `renderer.options.motion/zoom/video_zoom` |
 | 새 합성기(외부 영상 서비스 등) | `src/composer/my_composer.py` (`Composer` 상속, `compose → ComposeArtifacts`) | `src/composer/__init__.py` 의 `COMPOSERS` 에 한 줄 | 렌더·TTS·자막. `build_language(..., composer=...)` 로 주입 |
 | 새 채널 컨셉(색·자막·음성) | `profiles/my_channel.yaml` (`extends: default.yaml`) | 없음(이름으로 로딩) | 코드 전체. `--profile my_channel` |
@@ -397,7 +397,8 @@ ffmpeg/Pillow 가 없는 환경에서는 실제 합성·스틸 테스트가 skip
 - 원어 자막 블러는 **소재가 영상 클립인 장면**(`SceneRender.meta.source_kind == "video"`)에만 적용된다.
   카드/이미지로 그린 컷을 검게 가리지 않으려는 것이고, 강제로 모두 덮으려면 프로필
   `renderer.options.blur_scope: all` 을 쓴다. 건너뛴 장면은 `BuildResult.warnings` 에 남는다.
-- `profiles/*.yaml` 의 `visual_renderer` 는 "계획한 렌더러", `renderer.name` 은 "실제 렌더러"다.
+- 렌더러는 `profile.renderer_name` 으로 정한다 — `visual_renderer` 가 있으면 그 이름, 없으면
+  `renderer.name` 이다. 둘이 다르면 `BuildResult.warnings` 에 어느 이름으로 렌더했는지 한 줄 남는다.
   Phase 3 에서 `product_promo` 의 둘을 `clip_kenburns` 로 맞춰 두었다(엔진이 생겼다).
 - 프로필에는 `id` 와 `name` 이 둘 다 있다(기존 파일은 `name` 만, 새 파일은 `id`+`name`).
   선택 값은 `id` 이고 출력 이름은 `name` 이다. 파일 이름이 바뀌면 함께 맞춰야 한다.

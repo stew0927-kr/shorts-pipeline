@@ -104,6 +104,10 @@ def _cmd_build(args: argparse.Namespace) -> int:
     if not args.dry_run and not has_ffmpeg():
         print("오류: ffmpeg 가 필요합니다(설치 후 다시 실행하거나 --dry-run).", file=sys.stderr)
         return 2
+    if args.bgm and not Path(args.bgm).is_file():
+        # 렌더·합성 단계까지 가서야 실패하거나, 조용히 BGM 없는 영상이 나가는 일을 막는다.
+        print(f"오류: BGM 파일을 찾을 수 없습니다: {args.bgm}", file=sys.stderr)
+        return 2
 
     overrides: dict[str, str] = {}
     for item in args.voice or []:
