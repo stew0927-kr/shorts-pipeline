@@ -89,13 +89,15 @@ def build_language(
     """한 언어를 빌드한다.
 
     엔진 주입: ``tts`` / ``renderer`` / ``composer`` 를 주면 그 객체를 쓰고, 생략하면
-    프로필(``profile.tts.provider``, ``profile.renderer.name``)과 기본 합성기(ffmpeg)로 만든다.
+    프로필(``profile.tts.provider``, ``profile.renderer_name``)과 기본 합성기(ffmpeg)로 만든다.
+    ``renderer_name`` 은 ``visual_renderer`` 가 있으면 그 이름이고, 없으면 ``renderer.name`` 이다.
     테스트·실험에서 가짜 엔진을 끼울 때 이 인자만 쓰면 된다.
     """
     options = options or BuildOptions()
     log = options.log
     tts = tts or create_tts(profile.tts.provider, profile.tts)
-    renderer = renderer or create_renderer(profile.renderer.name, profile.renderer)
+    injected_renderer = renderer is not None
+    renderer = renderer or create_renderer(profile.renderer_name, profile.renderer)
     if options.dry_run and tts.name != "silent":
         # 드라이런은 네트워크/크레딧 없이 시간만 어림한다.
         tts = create_tts("silent", profile.tts)
@@ -110,6 +112,12 @@ def build_language(
         render_dir.mkdir(parents=True, exist_ok=True)
 
     warnings = script.validate()
+    if not injected_renderer and profile.visual_renderer and profile.visual_renderer != profile.renderer.name:
+        # 어떤 이름으로 렌더했는지 숨기지 않는다(profile.renderer_name 규칙).
+        warnings.append(
+            f"렌더러: 프로필 visual_renderer '{profile.visual_renderer}' 로 렌더했습니다 "
+            f"(renderer.name '{profile.renderer.name}' 과 다릅니다)."
+        )
     ok, reason = tts.available()
     if not ok:
         raise RuntimeError(f"TTS 공급자 '{tts.name}' 를 쓸 수 없습니다: {reason}")
@@ -128,6 +136,10 @@ def build_language(
     audio_suffix = getattr(tts, "audio_suffix", ".mp3")
     head = profile.audio.head_padding_s
     tail = profile.audio.tail_padding_s
+
+    # BGM: 요청/CLI 값이 대본 값보다 우선. 파일이 없으면 소리 없이 나가지 않고 경고를 남긴다.
+    bgm, bgm_warnings = _resolve_bgm(options.bgm, script, lang)
+    warnings.extend(bgm_warnings)
 
     plans: list[ScenePlan] = []
     offset = 0.0
@@ -225,11 +237,6 @@ def build_language(
                 f"'{plan.render.renderer}' 로 렌더했습니다 ({plan.render.fallback_reason})"
             )
 
-    bgm = options.bgm
-    if bgm is None:
-        script_bgm = script.bgm_for(lang)
-        if script_bgm:
-            bgm = _resolve_relative(Path(script_bgm), [Path.cwd()])
     composer = composer or create_composer(profile=profile, work_dir=work_dir)
     out_path = output_path_for(script, profile, lang, out_dir)
     log(f"[{lang}] 합성: {out_path}")
@@ -289,6 +296,31 @@ def build(
             )
         )
     return results
+
+
+def _resolve_bgm(
+    requested: Path | None,
+    script: StoryScript,
+    lang: str,
+) -> tuple[Path | None, list[str]]:
+    """BGM 경로를 실제 파일로 해석한다. 요청(``--bgm``)이 대본보다 우선.
+
+    찾지 못한 경로는 **조용히 버리지 않는다**. 경고 문장을 돌려주어 사용자가 "BGM 이 빠진
+    영상"을 모른 채 내보내지 않게 한다. (BGM 은 선택 요소이므로 렌더를 실패시키지는 않는다.)
+    """
+    roots = [Path.cwd()]
+    if requested is not None:
+        path = _resolve_relative(Path(requested), roots)
+        if path is None:
+            return None, [f"BGM 파일을 찾지 못해 넣지 않았습니다: {requested}"]
+        return path, []
+    script_bgm = script.bgm_for(lang)
+    if not script_bgm:
+        return None, []
+    path = _resolve_relative(Path(script_bgm), roots)
+    if path is None:
+        return None, [f"BGM 파일을 찾지 못해 넣지 않았습니다: {script_bgm}"]
+    return path, []
 
 
 def _resolve_relative(path: Path, roots: Sequence[Path]) -> Path | None:

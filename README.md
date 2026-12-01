@@ -183,7 +183,7 @@ output:  { dir: output, work_dir: build, filename: "output_{lang}.mp4" }
 id: product_promo            # 프로필 선택 값(GET /api/profiles 의 id)
 label: "상품 · 판촉/리뷰"      # UI 에 보이는 이름
 sourcing_mode: media_basket   # palette_prompt(생성) | media_basket(모아 둔 소재) | manual
-visual_renderer: clip_kenburns # 계획한 렌더러(renderer.name 과 같게 두는 것을 권장)
+visual_renderer: clip_kenburns # 렌더러 선택(없으면 renderer.name). 둘이 다르면 경고가 남는다
 planner_tone: hooking_promo   # epic_story | hooking_promo | informative (src/planner/hooks.py)
 tts_default_speed: 1.15       # 숫자 배속(1.15 -> rate "+15%")
 layout:

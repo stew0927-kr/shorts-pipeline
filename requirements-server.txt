@@ -5,5 +5,13 @@ uvicorn>=0.29
 pydantic>=2.6
 httpx>=0.27
 
+# 프로필(YAML) 읽기 — /api/profiles·/api/tts-sync·편 메타가 프로필을 해석하므로 서버 기본 기능이다.
+# 이 줄이 없으면 서버 의존성만 설치한 배포에서 /api/profiles 가 503 이 된다.
+pyyaml>=6.0
+
 # 테스트
 pytest>=8.0
+
+# 렌더(영상 만들기)를 하려면 아래가 추가로 필요하다. 서버 API 만 띄우는 배포에는 넣지 않는다.
+#   pillow>=10.0        # simple_card 렌더러(Pillow) — requirements.txt 에 있다
+#   edge-tts>=6.1.12    # 무료 나레이션      — requirements.txt 에 있다
