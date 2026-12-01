@@ -308,3 +308,48 @@ def test_architecture_doc_lists_every_module() -> None:
         if "__pycache__" not in path.parts and path.relative_to(ROOT).as_posix() not in doc
     ]
     assert not missing, f"docs/ARCHITECTURE.md 에 빠진 모듈: {missing}"
+
+
+def test_control_room_doc_lists_every_endpoint_and_tool() -> None:
+    """관제실 연동 문서가 실제 HTTP 엔드포인트·MCP 도구를 하나도 빠뜨리지 않는지.
+
+    문서가 코드보다 뒤처지면(예: 도구 "4종" vs 실제 6종) 에이전트가 없는 기능을 찾거나
+    있는 기능을 못 찾는다. 경로의 `{...}` 이름은 달라도 된다(`{id}` vs `{project_id}`).
+    """
+    import re
+
+    from src.mcp_bridge.tools import TOOL_NAMES
+    from src.server.app import create_app
+
+    doc_path = ROOT / "docs" / "control-room-integration.md"
+    assert doc_path.is_file(), "docs/control-room-integration.md 가 없습니다"
+    doc = doc_path.read_text(encoding="utf-8")
+
+    def normalize(path: str) -> str:
+        return re.sub(r"\{[^}]+\}", "{}", path)
+
+    documented = set(re.findall(r"`(/api[^`?]*)`", doc))
+    documented |= {path for path in re.findall(r"\| `([^`]+)` \|", doc) if path.startswith("/api")}
+    documented_paths = {normalize(item.split("?")[0].rstrip("/")) for item in documented}
+
+    app = create_app()
+    missing: list[str] = []
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        methods = getattr(route, "methods", None)
+        if not methods or not path.startswith("/api"):
+            continue
+        if normalize(path) not in documented_paths:
+            missing.append(",".join(sorted(methods - {"HEAD", "OPTIONS"})) + " " + path)
+    assert not missing, f"docs/control-room-integration.md 에 빠진 엔드포인트: {missing}"
+
+    missing_tools = [name for name in TOOL_NAMES if f"`{name}`" not in doc]
+    assert not missing_tools, f"문서에 빠진 MCP 도구: {missing_tools}"
+    # 개수 표기도 실제와 같아야 한다(도구 6종 / 엔드포인트 21개).
+    endpoints = sum(
+        1
+        for route in app.routes
+        if getattr(route, "methods", None) and getattr(route, "path", "").startswith("/api")
+    )
+    assert f"({endpoints}개)" in doc, f"문서의 엔드포인트 개수 표기가 실제({endpoints}개)와 다릅니다"
+    assert f"도구 {len(TOOL_NAMES)}종" in doc, "문서의 MCP 도구 개수 표기가 실제와 다릅니다"

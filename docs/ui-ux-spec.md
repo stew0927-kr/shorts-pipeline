@@ -300,7 +300,7 @@
 
 4. **결정 탭**: 렌더는 시간·자원을 쓰므로 `kind: "shorts.render"` 카드(프로젝트·씬·언어·프로필·최근 저장·파이프라인 유무)를 올리고, 승인 시 `action.tool`/`arguments` 그대로 MCP 호출 → 잡 상태를 카드에 갱신. 스튜디오에서 “승인 대기” 씬으로 딥링크한다.
 5. **에이전트(텔레그램/Hermes)**: “아테나 탄생 한영 쇼츠 뽑아줘” → `shorts_create_project` → `shorts_update_scene` 다듬기 → 승인 → `shorts_render_video` → `shorts_get_status` 폴링. 사람이 웹에서 고쳐도 같은 `story.json`을 쓰므로 이어진다.
-6. **MCP 도구**: `shorts_create_project` · `shorts_update_scene` · `shorts_render_video` · `shorts_get_status` 4종(브릿지는 stdio 또는 `SHORTS_API_BASE_URL` HTTP).
+6. **MCP 도구**: `shorts_create_project` · `shorts_update_scene` · `shorts_render_video` · `shorts_get_status` · `shorts_hook_chips` · `shorts_tts_sync` **6종**(브릿지는 stdio 또는 `SHORTS_API_BASE_URL` HTTP).
 
 ## 9. 접근성
 
