@@ -56,17 +56,17 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: 생략 시 `job.request.profile` 이 프로젝트 프로필과 같고, 명시하면 그 값이 이기며,
               프로필이 아예 없는 예전 대본은 `"default"` 로 동작한다(테스트 3개).
   - 검증: `python -m pytest tests/test_episode_api.py -q -k profile`
-- [ ] **P1-5** `requirements-server.txt` 에 `PyYAML` 누락 (`/api/profiles`·`/api/tts-sync` 503)
+- [x] **P1-5** `requirements-server.txt` 에 `PyYAML` 누락 (`/api/profiles`·`/api/tts-sync` 503) — PR #10 · `3d253b2`
   - 대상: `requirements-server.txt`, `src/profile.py`(`import yaml`)
   - 완료 기준: 서버 요구사항만 설치한 환경을 흉내 내도 `/api/profiles` 가 200 이고,
               Pillow 는 렌더 전용임이 파일 주석으로 드러난다.
   - 검증: `python -m pytest tests/test_server_smoke.py -q -k profile` + `pip install -r requirements-server.txt` 확인
-- [ ] **P1-7** 렌더러 선택이 프로필 `visual_renderer` 를 무시한다
+- [x] **P1-7** 렌더러 선택이 프로필 `visual_renderer` 를 무시한다 — PR #10 · `3d253b2`
   - 대상: `src/pipeline.py`(`create_renderer(profile.renderer.name, …)`), `src/profile.py`의 `renderer_name`
   - 완료 기준: `visual_renderer` 가 있으면 그 이름으로 렌더러를 만들고, `renderer.name` 과
               다르면 `warnings` 에 한 줄 남는다(테스트 2개).
   - 검증: `python -m pytest tests/test_pipeline_smoke.py -q -k renderer`
-- [ ] **P1-8** `bgm` 경로가 없으면 조용히 BGM 없이 렌더된다
+- [x] **P1-8** `bgm` 경로가 없으면 조용히 BGM 없이 렌더된다 — PR #10 · `3d253b2`
   - 대상: `src/pipeline.py`(`_resolve_relative`, 대본 `bgm` 해석), `src/cli.py`(`--bgm`)
   - 완료 기준: 대본·CLI 어느 경로든 없는 BGM 파일은 `warnings` 에
               `"BGM 파일을 찾지 못해 넣지 않았습니다: <경로>"` 를 남기고, CLI 는 렌더 전에 알려 준다(테스트 2개).
@@ -185,3 +185,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 |---|---|---|---|---|
 | (문서 등록) | — | `83275a4` | 2026-12-01 | 이 문서 최초 작성 |
 | P0-3 렌더 기본 프로필 | #9 | `58f8211` | 2026-12-01 | 188 passed |
+| P1-5·P1-7·P1-8 요구사항·렌더러·BGM | #10 | `3d253b2` | 2026-12-01 | 197 passed |
