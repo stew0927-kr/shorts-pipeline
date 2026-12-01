@@ -51,7 +51,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping
 
 if TYPE_CHECKING:  # 런타임 의존 없이 타입만 빌린다(순환 import 방지).
     from .profile import Profile
@@ -216,6 +216,17 @@ class WordTiming:
 
     def to_dict(self) -> dict[str, Any]:
         return {"word": self.word, "start_s": round(self.start_s, 3), "end_s": round(self.end_s, 3)}
+
+
+def shift_words(words: Iterable["WordTiming"] | None, offset_s: float) -> list["WordTiming"]:
+    """단어 타임스탬프를 ``offset_s`` 만큼 옮긴 새 목록(0초 아래로는 내리지 않는다)."""
+    shift = float(offset_s)
+    shifted: list[WordTiming] = []
+    for word in words or []:
+        start = max(0.0, float(word.start_s) + shift)
+        end = max(start, float(word.end_s) + shift)
+        shifted.append(WordTiming(word.word, round(start, 3), round(end, 3)))
+    return shifted
 
 
 @dataclass(frozen=True)
@@ -1071,6 +1082,8 @@ class SentenceTiming:
 
     ``cached`` 는 이번 호출에서 합성하지 않고 캐시를 재사용했다는 뜻이다.
     ``start_s``/``end_s`` 는 전체 타임라인 기준(첫 문장이 0.0).
+    ``words`` 는 TTS 가 돌려준 단어 타임스탬프를 **이 문장/타임라인 기준으로 옮긴** 값이다
+    (캐시에서 꺼내 써도 유지된다 — 자막이 글자 수 비례로 떨어지지 않는다).
     """
 
     index: int
@@ -1083,6 +1096,7 @@ class SentenceTiming:
     audio_path: Path | None = None
     voice: str = ""
     speed: float = 1.0
+    words: list[WordTiming] = field(default_factory=list)
 
     def shifted(self, offset_s: float) -> "SentenceTiming":
         """다른 장면 뒤로 밀어 붙인 사본(장면 시작 offset 반영)."""
@@ -1098,10 +1112,11 @@ class SentenceTiming:
             audio_path=self.audio_path,
             voice=self.voice,
             speed=self.speed,
+            words=shift_words(self.words, shift),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "index": self.index,
             "text": self.text,
             "start_s": round(self.start_s, 3),
@@ -1113,6 +1128,9 @@ class SentenceTiming:
             "voice": self.voice,
             "speed": round(float(self.speed), 3),
         }
+        if self.words:
+            data["words"] = [word.to_dict() for word in self.words]
+        return data
 
 
 @dataclass

@@ -298,3 +298,51 @@ def test_zero_padding_keeps_the_old_timeline(tmp_path: Path) -> None:
     assert result.head_padding_s == 0.0 and result.tail_padding_s == 0.0
     assert result.sentences[0].start_s == 0.0
     assert result.scenes[0].render_duration_s == pytest.approx(result.scenes[0].duration_s)
+
+
+# ---------------------------------------------------------------------------
+# 단어 타임스탬프 유지 (P1-1)
+# ---------------------------------------------------------------------------
+def test_sentence_timings_keep_words(tmp_path: Path) -> None:
+    """캐시 경로에서도 ``SentenceTiming.words`` 가 채워져 자막이 글자 수 비례로 떨어지지 않는다."""
+    provider = _provider(tmp_path)
+    first, second = provider.synthesize_sentences(
+        ["첫 문장입니다.", "둘째 문장입니다."], "ko", tmp_path / "out"
+    )
+    assert first.words and len(first.words) >= 2
+    assert [word.word for word in first.words][0] == "첫"
+    assert first.words[0].start_s >= 0.0
+    assert first.words[-1].end_s <= first.duration_s + 0.001
+    assert all(
+        first.words[index].start_s <= first.words[index + 1].start_s
+        for index in range(len(first.words) - 1)
+    )
+    # 둘째 문장의 단어는 첫 문장 길이만큼 뒤로 밀려 있다(전체 타임라인 기준).
+    assert second.words[0].start_s == pytest.approx(first.duration_s + 0.08, abs=0.02)
+    assert second.words[-1].end_s <= second.end_s + 0.001
+    # 응답에도 단어 타임이 실린다(스튜디오 ③ 타임코드표가 쓸 수 있게).
+    payload = first.to_dict()
+    assert payload["words"][0]["word"] == "첫"
+
+
+def test_words_survive_a_cache_hit(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    out = tmp_path / "out"
+    first = provider.synthesize_sentences(["문장 하나입니다."], "ko", out)
+    again = _provider(tmp_path).synthesize_sentences(["문장 하나입니다."], "ko", out)
+
+    assert again[0].cached is True
+    assert [word.word for word in again[0].words] == [word.word for word in first[0].words]
+    assert [word.start_s for word in again[0].words] == [word.start_s for word in first[0].words]
+
+    index = json.loads((tmp_path / "cache" / "index.json").read_text(encoding="utf-8"))
+    entry = next(iter(index["entries"].values()))
+    assert entry["words"] and entry["words"][0]["word"] == "문장"
+
+
+def test_paragraph_synthesis_returns_words(tmp_path: Path) -> None:
+    """파이프라인의 장면 단위 합성(synthesize)도 단어 타임을 돌려준다(자막 큐가 이걸 쓴다)."""
+    provider = _provider(tmp_path)
+    track = provider.synthesize("한 문단 예시입니다.", "ko", tmp_path / "a.wav")
+    assert track.words and track.words[0].word == "한"
+    assert track.words[-1].end_s <= track.duration_s + 0.001

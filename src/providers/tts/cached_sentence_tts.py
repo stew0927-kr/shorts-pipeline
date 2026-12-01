@@ -38,7 +38,9 @@ from ...models import (
     SceneText,
     SceneTiming,
     TTSSyncResult,
+    WordTiming,
     normalize_lang,
+    shift_words,
 )
 from .base import TTSProvider, TTSError
 
@@ -100,6 +102,29 @@ def clamp_speed(value: float) -> float:
     if not MIN_SPEED <= speed <= MAX_SPEED:
         raise TTSError(f"배속(speed)은 {MIN_SPEED}~{MAX_SPEED} 사이여야 합니다: {value!r}")
     return speed
+
+
+def parse_words(raw: Any) -> list[WordTiming]:
+    """캐시 인덱스/외부 입력의 단어 타임스탬프를 ``WordTiming`` 목록으로(깨진 항목은 건너뜀)."""
+    if not isinstance(raw, list):
+        return []
+    words: list[WordTiming] = []
+    for item in raw:
+        if isinstance(item, WordTiming):
+            words.append(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        token = str(item.get("word") or "").strip()
+        if not token:
+            continue
+        try:
+            start = float(item.get("start_s") or 0.0)
+            end = float(item.get("end_s") or start)
+        except (TypeError, ValueError):
+            continue
+        words.append(WordTiming(token, round(start, 3), round(max(start, end), 3)))
+    return words
 
 
 def default_cache_dir() -> Path:
@@ -285,6 +310,8 @@ class CachedSentenceTTSProvider(TTSProvider):
                         audio_path=target,
                         voice=voice,
                         speed=speed,
+                        # 캐시에서 꺼내도 단어 타임스탬프를 유지한다(자막이 글자 수 비례로 떨어지지 않게).
+                        words=parse_words(entry.get("words")),
                     )
 
             # -- 캐시 미스: 감싼 엔진으로 이 문장만 합성한다 -------------------
@@ -316,6 +343,8 @@ class CachedSentenceTTSProvider(TTSProvider):
                 "lang": lang,
                 "chars": len(raw_text),
                 "provider": self.inner_name,
+                # 단어 타임스탬프도 같이 캐시한다 — 재합성 없이 자막을 단어 단위로 맞춘다(P1-1).
+                "words": [word.to_dict() for word in (track.words or [])],
             }
             self._write_index(entries)
             return SentenceTiming(
@@ -329,6 +358,7 @@ class CachedSentenceTTSProvider(TTSProvider):
                 audio_path=target,
                 voice=track.voice or voice,
                 speed=speed,
+                words=list(track.words or []),
             )
 
     def _cache_file(self, entry: dict[str, Any]) -> Path:
@@ -391,6 +421,8 @@ class CachedSentenceTTSProvider(TTSProvider):
                     audio_path=item.audio_path,
                     voice=item.voice,
                     speed=item.speed,
+                    # 단어 타임은 문장 오디오 기준 — 타임라인 기준으로 옮긴다.
+                    words=shift_words(item.words, cursor),
                 )
             )
             cursor = round(cursor + item.duration_s, 3)
@@ -521,6 +553,7 @@ class CachedSentenceTTSProvider(TTSProvider):
             audio_path=item.audio_path,
             voice=item.voice,
             provider=self.name,
+            words=list(item.words),  # 캐시에 있던 단어 타임스탬프까지 그대로 돌려준다(P1-1)
             sample_rate=0,
             meta={
                 "cache_key": sentence_cache_key(str(text).strip(), resolved_voice, speed),

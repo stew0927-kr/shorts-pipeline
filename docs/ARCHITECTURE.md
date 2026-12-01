@@ -214,7 +214,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `BuildResult` | `pipeline.build_language` | cli, server.jobs | `output_path`, `duration_s`, `scenes[]`, `cues[]`, `warnings[]`, `work_dir` |
 | `EpisodeMeta` | `server.store`(`meta.control_room.episode`) | server.app 목록/배너, tts-sync | `status`(`in_progress\|done\|blocked\|trash`), `step`(1~6), `blocked_reason`, `profile` |
 | `SceneText` | `server.tts_sync`(대본 + 선택 주입) | `cached_sentence` TTS | `scene_id`, `text`, `hint_duration_s`, `sentences[]`(직접 나눈 문장) |
-| `SentenceTiming` | `cached_sentence` TTS | tts-sync 응답, 3단계 타임코드표 | `index`, `text`, `start_s`, `end_s`, `duration_s`, `cached`, `scene_id`, `audio_path` |
+| `SentenceTiming` | `cached_sentence` TTS | tts-sync 응답, 3단계 타임코드표 | `index`, `text`, `start_s`, `end_s`, `duration_s`, `cached`, `scene_id`, `audio_path`, `words`(TTS 단어 타임, 캐시에도 저장) |
 | `SceneTiming` | `cached_sentence` TTS | tts-sync 응답, 4단계 컷 길이 | `scene_id`, `start_s`/`end_s`, `duration_s`(문장 합), `head_padding_s`/`tail_padding_s`, `render_duration_s`(= `effective_duration_s`, 렌더와 같은 식), `hint_duration_s`, `sentences[]` |
 | `TTSSyncResult` | `cached_sentence.synthesize_timeline` | `server.tts_sync`, UI | `lang`, `scenes[]`, `total_duration_s`, `head_padding_s`/`tail_padding_s`, `provider`, `inner_provider`, `voice`, `speed`, `cache_dir`, `warnings[]` |
 | `AssetRef` | `server.store` / API | `used_assets.json`, 중복 소재 필터 | `key`(`url:`/`sha256:`/`path:`), `url`, `asset_hash`, `path`, `label`, `source`, `scene_id`, `used_at` |
@@ -302,7 +302,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 새 편 상태/단계 이름 | `models.EPISODE_STATUSES`·`EPISODE_STEP_LABELS` + `server/schema.py` 의 같은 상수 | `tests/test_architecture_boundaries.py` 가 둘이 같은지 검사 |
 | 소재 식별 방식 추가(예: pHash) | `models.asset_key` + `server/schema.asset_key` | 같은 경계 테스트(`test_server_mirrors_asset_key_rules`) |
 | 문장 나누기 규칙 바꾸기 | `cached_sentence_tts.split_sentences` | 타임코드 계약은 그대로(`SentenceTiming`) |
-| 타임코드에 필드 추가(예: 단어 타임) | `models.SentenceTiming` | `to_dict` 소비처: tts-sync 응답·UI |
+| 타임코드에 필드 추가 | `models.SentenceTiming` | `to_dict` 소비처: tts-sync 응답·UI (단어 타임 `words` 는 P1-1 에서 추가됨) |
 
 ---
 
