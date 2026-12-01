@@ -86,7 +86,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: (a) 편집이 디바운스로 `scenes[].narration` 에 저장되고(새로고침 후 유지),
               (b) 렌더 요청이 나눈 문장을 실어 보내면 그 문장으로 합성·자막이 나온다(테스트 3개).
   - 검증: `python -m pytest tests/test_episode_api.py -q -k "narration or sentences"`
-- [ ] **P0-2** 스튜디오 ② 소재 "쓰기"가 `scenes[].asset` 을 붙이지 않는다
+- [x] **P0-2** 스튜디오 ② 소재 "쓰기"가 `scenes[].asset` 을 붙이지 않는다 — PR #13 · `02077f5`
   - 대상: `ui/studio.js`(`DEMO_ASSETS`, `markAssetUsed`, ② 클릭 핸들러), `src/server/app.py`
   - 증상: "쓰기"는 사용 기록만 남기고 씬 소재는 그대로다 → 판촉 프로필이 항상 카드로 폴백.
   - 완료 기준: 소재를 쓰면 `scenes[].asset` 이 저장되고, 미리보기가 실제 소재(이미지/영상)를
@@ -188,3 +188,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P1-5·P1-7·P1-8 요구사항·렌더러·BGM | #10 | `3d253b2` | 2026-12-01 | 197 passed |
 | P0-5 tts-sync 패딩 일치 | #11 | `c97e6c4` | 2026-12-01 | 201 passed |
 | P0-1 ③ 문장 편집 저장·렌더 반영 | #12 | `e54f7c3` | 2026-12-01 | 203 passed |
+| P0-2 ② 소재 → 씬 asset·업로드 | #13 | `02077f5` | 2026-12-01 | 206 passed |
