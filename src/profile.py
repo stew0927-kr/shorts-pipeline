@@ -403,6 +403,11 @@ class Profile:
             "languages": sorted(self.tts.voice_by_lang),
             "size": list(self.size),
             "layout": self.layout.to_dict(),
+            "audio": {
+                # 렌더·tts-sync 가 장면마다 넣는 여백(UI 가 프리뷰·타임코드에서 같은 값을 쓴다).
+                "head_padding_s": round(float(self.audio.head_padding_s), 3),
+                "tail_padding_s": round(float(self.audio.tail_padding_s), 3),
+            },
             "source_path": str(self.source_path) if self.source_path else None,
         }
 

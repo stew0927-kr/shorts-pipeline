@@ -242,3 +242,59 @@ def test_synthesize_honours_rate(tmp_path: Path) -> None:
     assert len(inner.calls) == 2  # rate 가 다르면 다른 캐시 키
     with wave.open(str(tmp_path / "b.wav"), "rb") as handle:  # 스텁도 실제 WAV 를 만든다
         assert handle.getnframes() > 0
+
+
+# ---------------------------------------------------------------------------
+# head/tail 패딩 — 타임라인이 실제 렌더 길이와 같아지는 규칙 (P0-5)
+# ---------------------------------------------------------------------------
+def test_padding_matches_the_render_formula(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    scenes = [
+        SceneText("scene_01", "첫 문장. 둘째 문장."),
+        SceneText("scene_02", "셋째 문장.", index=2),
+    ]
+    result = provider.synthesize_timeline(
+        scenes,
+        "ko",
+        tmp_path / "out",
+        head_padding_s=0.3,
+        tail_padding_s=0.65,
+    )
+    first, second = result.scenes
+    narration = round(sum(item.duration_s for item in first.sentences), 3)
+    assert result.head_padding_s == pytest.approx(0.3)
+    assert result.tail_padding_s == pytest.approx(0.65)
+    assert first.duration_s == pytest.approx(narration)
+    assert first.head_padding_s == pytest.approx(0.3) and first.tail_padding_s == pytest.approx(0.65)
+    # 장면 길이 = head + 발화 + tail  (pipeline.build_language 와 같은 식)
+    assert first.render_duration_s == pytest.approx(round(narration + 0.3 + 0.65, 3))
+    assert first.end_s == pytest.approx(first.render_duration_s)
+    # 첫 발화는 장면 시작 + head 에서 시작한다
+    assert result.sentences[0].start_s == pytest.approx(0.3)
+    # 다음 장면은 앞 장면의 렌더 길이만큼 밀리고, 그 첫 발화도 + head
+    assert second.start_s == pytest.approx(first.render_duration_s)
+    assert second.sentences[0].start_s == pytest.approx(round(first.render_duration_s + 0.3, 3))
+    assert result.total_duration_s == pytest.approx(round(first.render_duration_s + second.render_duration_s, 3))
+    assert result.to_dict()["scenes"][0]["render_duration_s"] == pytest.approx(first.render_duration_s)
+
+
+def test_hint_still_wins_over_padding(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    scenes = [
+        SceneText("scene_01", "짧은 문장.", hint_duration_s=5.0),
+        SceneText("scene_02", "다음 문장.", index=2),
+    ]
+    result = provider.synthesize_timeline(
+        scenes, "ko", tmp_path / "out", head_padding_s=0.3, tail_padding_s=0.65
+    )
+    assert result.scenes[0].render_duration_s == pytest.approx(5.0)
+    assert result.scenes[1].start_s == pytest.approx(5.0)
+
+
+def test_zero_padding_keeps_the_old_timeline(tmp_path: Path) -> None:
+    provider = _provider(tmp_path)
+    scene = SceneText("scene_01", "한 장면뿐.")
+    result = provider.synthesize_timeline([scene], "ko", tmp_path / "out")
+    assert result.head_padding_s == 0.0 and result.tail_padding_s == 0.0
+    assert result.sentences[0].start_s == 0.0
+    assert result.scenes[0].render_duration_s == pytest.approx(result.scenes[0].duration_s)

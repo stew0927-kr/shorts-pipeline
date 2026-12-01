@@ -1117,7 +1117,13 @@ class SentenceTiming:
 
 @dataclass
 class SceneTiming:
-    """장면 하나의 타임코드 묶음(문장들 + 실제/힌트 길이)."""
+    """장면 하나의 타임코드 묶음(문장들 + 실제/힌트/렌더 길이).
+
+    ``duration_s`` 는 **나레이션 길이**(문장 합)이고, 실제 영상에서 이 장면이 차지하는 길이는
+    ``head_padding_s + duration_s + tail_padding_s``(힌트가 더 길면 힌트)이다. 렌더
+    (``pipeline.build_language``)의 ``duration = head + 발화 + tail(≥힌트)`` 와 같은 식을 써서
+    ③ 타임코드표·④ 컷 길이·프리뷰 총 길이가 실제 mp4 와 맞게 한다.
+    """
 
     scene_id: str
     index: int
@@ -1126,12 +1132,24 @@ class SceneTiming:
     end_s: float
     duration_s: float  #: 나레이션 실제 길이(문장 합)
     hint_duration_s: float | None = None  #: 대본의 duration_hint_s
+    head_padding_s: float = 0.0  #: 장면 시작 후 첫 발화까지(프로필 audio.head_padding_s)
+    tail_padding_s: float = 0.0  #: 발화가 끝난 뒤 여운(프로필 audio.tail_padding_s)
     sentences: list[SentenceTiming] = field(default_factory=list)
 
     @property
+    def padded_narration_s(self) -> float:
+        """head/tail 패딩을 넣은 나레이션 길이."""
+        return round(self.duration_s + self.head_padding_s + self.tail_padding_s, 3)
+
+    @property
+    def render_duration_s(self) -> float:
+        """렌더가 이 장면에 쓰는 길이 — 패딩 포함 나레이션과 힌트 중 긴 쪽."""
+        return round(max(self.padded_narration_s, float(self.hint_duration_s or 0.0)), 3)
+
+    @property
     def effective_duration_s(self) -> float:
-        """4단계 컷 길이에 쓰는 값 — 나레이션과 힌트 중 긴 쪽(힌트가 여운을 만든다)."""
-        return round(max(self.duration_s, float(self.hint_duration_s or 0.0)), 3)
+        """4단계 컷 길이에 쓰는 값(렌더 길이와 같다). 예전 이름을 그대로 둔다."""
+        return self.render_duration_s
 
     @property
     def cached_sentences(self) -> int:
@@ -1149,7 +1167,10 @@ class SceneTiming:
             "start_s": round(self.start_s, 3),
             "end_s": round(self.end_s, 3),
             "duration_s": round(self.duration_s, 3),
+            "render_duration_s": self.render_duration_s,
             "effective_duration_s": self.effective_duration_s,
+            "head_padding_s": round(float(self.head_padding_s), 3),
+            "tail_padding_s": round(float(self.tail_padding_s), 3),
             "hint_duration_s": round(float(self.hint_duration_s), 3) if self.hint_duration_s else None,
             "cached_sentences": self.cached_sentences,
             "synthesized_sentences": self.synthesized_sentences,
@@ -1172,6 +1193,8 @@ class TTSSyncResult:
     inner_provider: str = ""
     voice: str = ""
     speed: float = 1.0
+    head_padding_s: float = 0.0  #: 이 타임라인에 쓴 장면 시작 여백(프로필 audio.head_padding_s)
+    tail_padding_s: float = 0.0  #: 이 타임라인에 쓴 장면 끝 여백(프로필 audio.tail_padding_s)
     cache_dir: Path | None = None
     warnings: list[str] = field(default_factory=list)
     meta: dict[str, Any] = field(default_factory=dict)
@@ -1198,6 +1221,8 @@ class TTSSyncResult:
             "voice": self.voice,
             "speed": round(float(self.speed), 3),
             "total_duration_s": round(float(self.total_duration_s), 3),
+            "head_padding_s": round(float(self.head_padding_s), 3),
+            "tail_padding_s": round(float(self.tail_padding_s), 3),
             "sentence_count": len(sentences),
             "cached_sentences": self.cached_sentences,
             "synthesized_sentences": self.synthesized_sentences,

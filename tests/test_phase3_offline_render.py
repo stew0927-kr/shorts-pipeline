@@ -542,7 +542,8 @@ def test_mcp_tts_sync_tool_offline(tmp_path) -> None:
     )
     assert result["ok"] is True
     assert result["sentence_count"] >= 2
-    assert result["sentences"][0]["start_s"] == pytest.approx(0.0, abs=0.01)
+    # 장면 시작 + 프로필 head 패딩(기본 프로필 사용)에서 첫 발화가 시작한다
+    assert result["sentences"][0]["start_s"] == pytest.approx(result["head_padding_s"], abs=0.01)
     assert result["sentences"][-1]["end_s"] > 0
 
     missing = bridge_tools.call_tool("shorts_tts_sync", {"project_id": "nope"}, backend=backend)

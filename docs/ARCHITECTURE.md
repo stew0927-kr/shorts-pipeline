@@ -215,8 +215,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `EpisodeMeta` | `server.store`(`meta.control_room.episode`) | server.app 목록/배너, tts-sync | `status`(`in_progress\|done\|blocked\|trash`), `step`(1~6), `blocked_reason`, `profile` |
 | `SceneText` | `server.tts_sync`(대본 + 선택 주입) | `cached_sentence` TTS | `scene_id`, `text`, `hint_duration_s`, `sentences[]`(직접 나눈 문장) |
 | `SentenceTiming` | `cached_sentence` TTS | tts-sync 응답, 3단계 타임코드표 | `index`, `text`, `start_s`, `end_s`, `duration_s`, `cached`, `scene_id`, `audio_path` |
-| `SceneTiming` | `cached_sentence` TTS | tts-sync 응답, 4단계 컷 길이 | `scene_id`, `start_s`/`end_s`, `duration_s`, `hint_duration_s`, `effective_duration_s`, `sentences[]` |
-| `TTSSyncResult` | `cached_sentence.synthesize_timeline` | `server.tts_sync`, UI | `lang`, `scenes[]`, `total_duration_s`, `provider`, `inner_provider`, `voice`, `speed`, `cache_dir`, `warnings[]` |
+| `SceneTiming` | `cached_sentence` TTS | tts-sync 응답, 4단계 컷 길이 | `scene_id`, `start_s`/`end_s`, `duration_s`(문장 합), `head_padding_s`/`tail_padding_s`, `render_duration_s`(= `effective_duration_s`, 렌더와 같은 식), `hint_duration_s`, `sentences[]` |
+| `TTSSyncResult` | `cached_sentence.synthesize_timeline` | `server.tts_sync`, UI | `lang`, `scenes[]`, `total_duration_s`, `head_padding_s`/`tail_padding_s`, `provider`, `inner_provider`, `voice`, `speed`, `cache_dir`, `warnings[]` |
 | `AssetRef` | `server.store` / API | `used_assets.json`, 중복 소재 필터 | `key`(`url:`/`sha256:`/`path:`), `url`, `asset_hash`, `path`, `label`, `source`, `scene_id`, `used_at` |
 | `HookChip` | `planner.hooks` | 3단계 후킹 칩 | `index`, `text`, `tone`, `pattern`, `reason`, `source`(`rule`/`injected`) |
 | `HookChipResult` | `planner.hooks` | server.app, UI | `topic`, `tone`, `profile`, `known_tone`, `source`, `chips[]`, `warnings[]` |
@@ -258,7 +258,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `GET /api/projects/{id}/assets/used` | — | `{version, updated_at, count, assets[]}` | `used_assets.json` 그대로 |
 | `POST /api/projects/{id}/assets/used` | `{assets: [url \| {url\|asset_hash\|path, label?, scene_id?}], source?}` | `{added[], skipped[], count, assets[]}` | 같은 키는 처음 것만, 201 |
 | `POST /api/projects/{id}/assets/filter` | `{assets: [...]}` | `{fresh[], used[], counts}` | 기록은 바꾸지 않음 |
-| `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인 |
+| `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인. 장면 길이는 렌더와 같은 식 `max(head+발화+tail, 힌트)` 이라 `total_duration_s` 가 mp4 길이와 같다 |
 | `POST /api/projects/{id}/hook-chips` | `{topic?, tone?, profile?, lang?, count?, candidates?}` | `HookChipResult.to_dict()` + `project_id` | `candidates` 가 있으면 그것을 앞에 쓰고 모자라면 규칙으로 채움 |
 | `GET /api/profiles` | — | `{profiles[], count, default, planner_tones[]}` | 프로필 YAML 만 읽음(키·네트워크 없음) |
 | `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?}` | `{job_id, status, poll_url}` (202) | `profile` 생략 시 편 프로필(`episode.profile`) → 없으면 `default`. 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
