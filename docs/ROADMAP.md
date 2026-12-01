@@ -46,7 +46,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 
 ## P0 — 실전 투입 전 반드시 (5건)
 
-- [ ] **P0-3** 렌더 API 기본 프로필이 프로젝트 프로필(`episode.profile`)을 무시한다
+- [x] **P0-3** 렌더 API 기본 프로필이 프로젝트 프로필(`episode.profile`)을 무시한다 — PR #9 · `58f8211`
   - 대상: `src/server/app.py`의 `RenderIn.profile`, `src/server/jobs.py`의 `RenderOptions`,
         `src/mcp_bridge/tools.py`의 `shorts_render_video` 스키마
   - 증상: `meta.control_room.episode.profile = product_promo` 인 프로젝트에 `profile` 을
@@ -183,4 +183,5 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 
 | 항목 | PR | 병합 커밋 | 날짜 | 메모 |
 |---|---|---|---|---|
-| (문서 등록) | — | — | 2026-12-01 | 이 문서 최초 작성 |
+| (문서 등록) | — | `83275a4` | 2026-12-01 | 이 문서 최초 작성 |
+| P0-3 렌더 기본 프로필 | #9 | `58f8211` | 2026-12-01 | 188 passed |
