@@ -17,6 +17,9 @@
     * ``DELETE /api/jobs/{id}``(또는 ``POST /api/jobs/{id}/cancel``)로 취소한다. 대기 중이면 즉시
       ``cancelled``, 실행 중이면 ``cancel_requested`` 를 세우고 다음 단계(장면 경계)에서 멈춘다.
     * 외부 실행(papercraft capture)에는 타임아웃이 걸린다(``SHORTS_PAPERCRAFT_TIMEOUT``).
+* 렌더가 실패하면(취소 제외) 편 상태를 ``blocked`` 로 바꾸고 ``blocked_reason`` 에
+  ``[설정]``/``[엔진]``/``[렌더]`` + 사유 요약을 남긴다(홈의 '막힌 편' 배너). ``SHORTS_AUTO_BLOCK=0``
+  으로 끌 수 있고, 이미 ``done``/``trash`` 인 편은 건드리지 않는다.
 
 잡 상태는 ``projects/{id}/jobs/{job_id}.json`` 에도 남는다(서버를 재시작해도 완료/실패 이력을
 ``GET /api/jobs`` 로 볼 수 있다). 산출물 경로와 상태는 ``projects/{id}/build/{job_id}`` ·
@@ -528,14 +531,48 @@ class RenderRunner:
             self._finish_cancelled(job_id, f"취소되었습니다: {exc}" if str(exc) else "사용자 요청으로 취소되었습니다.")
         except Exception as exc:  # noqa: BLE001 - 잡 실패는 상태로 남긴다
             log.exception("렌더 잡 실패: %s", job_id)
+            blocked, blocked_reason = self._mark_blocked(project_id, exc)
             self.registry.update(
                 job_id,
                 status=STATUS_FAILED,
                 error=f"{type(exc).__name__}: {exc}",
-                message=f"렌더에 실패했습니다: {exc}",
+                message=(
+                    f"렌더에 실패해 편을 '막힘'으로 표시했습니다: {blocked_reason}"
+                    if blocked
+                    else f"렌더에 실패했습니다: {exc}"
+                ),
                 traceback=traceback.format_exc(limit=8),
+                blocked=blocked,
+                blocked_reason=blocked_reason,
                 finished_at=utc_now(),
             )
+
+    # -- 실패 -> 막힘 -------------------------------------------------------
+    def _mark_blocked(self, project_id: str, exc: BaseException) -> tuple[bool, str | None]:
+        """사람이 풀어야 하는 실패를 편 상태 ``blocked`` 로 남긴다(홈의 '막힌 편' 배너).
+
+        ``SHORTS_AUTO_BLOCK=0`` 이면 끔. 이미 ``done``/``trash`` 인 편은 사용자가 끝냈거나
+        버린 것이므로 건드리지 않는다(실패 사실은 잡 상태에 남는다).
+        """
+        if not _env_flag(AUTO_BLOCK_ENV, default=True):
+            return False, None
+        kind = classify_failure(exc)
+        reason = f"[{kind}] {exc}".strip()
+        reason = reason[:240]
+        try:
+            story = self.store.get_story(project_id)
+        except Exception as exc_read:  # noqa: BLE001 - 편을 못 읽으면 잡 상태만 남긴다
+            log.warning("편 상태를 읽지 못해 막힘 표시를 건너뜁니다: %s (%s)", project_id, exc_read)
+            return False, reason
+        current = episode_status(story)
+        if current in {"done", "trash"}:
+            return False, reason
+        try:
+            self.store.update_episode(project_id, {"status": "blocked", "blocked_reason": reason})
+        except Exception as exc_write:  # noqa: BLE001
+            log.warning("편을 막힘으로 표시하지 못했습니다: %s (%s)", project_id, exc_write)
+            return False, reason
+        return True, reason
 
     def _resolve_mode(self, requested: str | None) -> str:
         mode = _normalize_mode(requested or self.mode)
@@ -684,6 +721,32 @@ def _success_message(outputs: list[dict[str, Any]], *, dry_run: bool) -> str:
         return "렌더는 끝났지만 산출물이 없습니다."
     summary = ", ".join(f"{item['lang']} {item['duration_s']}s" for item in outputs)
     return f"렌더 완료: {summary}"
+
+
+def episode_status(story: Mapping[str, Any] | None) -> str:
+    """대본에 저장된 편 상태(``in_progress|done|blocked|trash``). 없으면 기본값."""
+    from .schema import episode_meta
+
+    try:
+        return str(episode_meta(story if isinstance(story, Mapping) else {})["status"])
+    except Exception:  # noqa: BLE001 - 이상한 대본이면 기본 상태로 본다
+        return "in_progress"
+
+
+def classify_failure(exc: BaseException) -> str:
+    """잡 실패를 사람이 읽을 종류로 나눈다 — ``설정`` / ``엔진`` / ``렌더``.
+
+    완벽한 분류가 아니라 운영자가 먼저 볼 곳을 알려 주는 어림값이다(문구 기반).
+    프로필·경로 문제는 설정, TTS/음성은 엔진, 그 밖(ffmpeg·렌더러·합성)은 렌더로 본다.
+    """
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if isinstance(exc, PipelineUnavailable):
+        return "설정"
+    if "profile" in text or "프로필" in text:
+        return "설정"
+    if any(token in text for token in ("tts", "edge-tts", "공급자", "voice", "음성")):
+        return "엔진"
+    return "렌더"
 
 
 def _resolve_workers(value: int | None = None) -> int:

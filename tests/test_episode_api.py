@@ -715,3 +715,72 @@ def test_scene_asset_is_saved_for_the_renderer(client: TestClient, store: Projec
     )
     renderer = ClipKenburnsRenderer({"fallback": "none"})
     assert renderer.source_for(request) == Path(entry["asset_path"])
+
+
+# ---------------------------------------------------------------------------
+# 실패 -> 편 "막힘" 연동 (P1-3)
+# ---------------------------------------------------------------------------
+def _make_render_fail(client: TestClient, store: ProjectStore) -> dict:
+    """프로필을 없는 이름으로 바꿔 실제 파이프라인 렌더를 실패시킨다(dry_run, 오프라인)."""
+    import time
+
+    path = store.story_path("promo-demo")
+    story = json.loads(path.read_text(encoding="utf-8"))
+    story["meta"]["control_room"]["episode"]["profile"] = "no-such-profile"
+    path.write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+
+    response = client.post(
+        "/api/projects/promo-demo/render",
+        json={"mode": "pipeline", "langs": ["ko"], "dry_run": True},
+    )
+    assert response.status_code == 202, response.text
+    job: dict = {}
+    for _ in range(100):
+        job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+        if job["status"] in {"succeeded", "failed", "unavailable", "cancelled"}:
+            break
+        time.sleep(0.1)
+    return job
+
+
+def test_failed_render_blocks_the_episode(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+
+    job = _make_render_fail(client, store)
+    assert job["status"] == "failed", job
+    assert job["blocked"] is True
+    assert job["blocked_reason"].startswith("[설정]")
+    assert "no-such-profile" in job["blocked_reason"]
+    assert "막힘" in job["message"]
+
+    project = client.get("/api/projects/promo-demo").json()
+    assert project["status"] == "blocked" and project["is_blocked"] is True
+    assert project["blocked_reason"] == job["blocked_reason"]
+    assert project["status_label"] == "막힘"
+
+    # 홈의 "막힌 편" 배너가 쓰는 필터에 잡힌다
+    blocked = client.get("/api/projects", params={"status": "blocked"}).json()
+    assert [item["id"] for item in blocked["projects"]] == ["promo-demo"]
+
+    # 대본·씬은 건드리지 않는다
+    assert project["scene_count"] == 2
+
+
+def test_auto_block_can_be_disabled(client: TestClient, store: ProjectStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SHORTS_AUTO_BLOCK", "0")
+    _create(client)
+
+    job = _make_render_fail(client, store)
+    assert job["status"] == "failed"
+    assert job["blocked"] is False
+    assert client.get("/api/projects/promo-demo").json()["status"] == "in_progress"
+
+
+def test_failed_render_does_not_reopen_a_done_episode(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    assert client.put("/api/projects/promo-demo/episode", json={"status": "done"}).status_code == 200
+
+    job = _make_render_fail(client, store)
+    assert job["status"] == "failed"
+    assert job["blocked"] is False  # 사용자가 끝낸 편은 건드리지 않는다
+    assert client.get("/api/projects/promo-demo").json()["status"] == "done"

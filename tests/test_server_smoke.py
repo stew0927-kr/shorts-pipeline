@@ -30,7 +30,7 @@ from src.mcp_bridge import tools as bridge_tools  # noqa: E402
 from src.server.app import create_app  # noqa: E402
 from src.server.store import ProjectStore  # noqa: E402
 
-TERMINAL = {"succeeded", "failed", "unavailable"}
+TERMINAL = {"succeeded", "failed", "unavailable", "cancelled"}
 
 SAMPLE_SCENES = [
     {
@@ -370,6 +370,81 @@ def test_cancelling_a_finished_job_leaves_it_alone(client: TestClient) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "unavailable" and body["cancelled"] is False
+
+
+# ---------------------------------------------------------------------------
+# P1-2 — 서버 잡의 실제 렌더 실행 경로(_render_with_pipeline)
+# ---------------------------------------------------------------------------
+#: CI 에서 몇 초에 끝나는 축소 프로필(무음 TTS, 320x568, ultrafast).
+TINY_PIPELINE_PROFILE = """extends: default
+name: tiny_pipeline
+video:
+  width: 320
+  height: 568
+  fps: 10
+  crf: 34
+  preset: ultrafast
+tts:
+  provider: silent
+  speed: 1.0
+  rate: "+0%"
+output:
+  dir: output
+  work_dir: build
+  filename: "output_{lang}.mp4"
+"""
+
+
+def test_pipeline_render_execution_path_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """렌더 API -> 잡 스레드 -> build_language -> mp4 까지 실제로 돌아 `succeeded` 가 되는지.
+
+    다른 렌더 테스트는 `SHORTS_RENDER_MODE=mock` 이라 `_render_with_pipeline` 을 한 번도
+    실행하지 않는다(감사 P1-2). 여기서는 축소 프로필 + 무음 TTS 로 실제 경로를 끝까지 돌린다.
+    """
+    from src.media import has_ffmpeg, probe_media
+    from src.server.jobs import RenderRunner
+
+    try:
+        import PIL  # noqa: F401
+    except ImportError:  # pragma: no cover
+        pytest.skip("Pillow 없음: simple_card 렌더러를 쓸 수 없습니다")
+    if not has_ffmpeg():  # pragma: no cover
+        pytest.skip("ffmpeg 없음: 실제 렌더 테스트를 건너뜁니다")
+
+    monkeypatch.delenv("SHORTS_RENDER_MODE", raising=False)
+    profile_path = tmp_path / "tiny_pipeline.yaml"
+    profile_path.write_text(TINY_PIPELINE_PROFILE, encoding="utf-8")
+    store = ProjectStore(tmp_path / "projects")
+    runner = RenderRunner(store, mode="pipeline")
+    with TestClient(create_app(store=store, runner=runner)) as client:
+        _create(
+            client,
+            scenes=[
+                {"narration": "짧은 첫 장면입니다."},
+                {"narration": "두 번째 장면입니다.", "duration_hint_s": 2},
+            ],
+        )
+        response = client.post(
+            "/api/projects/athena-birth/render",
+            json={"mode": "pipeline", "profile": str(profile_path), "langs": ["ko"]},
+        )
+        assert response.status_code == 202, response.text
+        job = _wait_job(client, response.json()["job_id"], timeout=120)
+        assert job["status"] == "succeeded", job.get("error") or job
+        assert job["mode"] == "pipeline" and job["progress"] == 100
+        assert not job["warnings"], job["warnings"]
+
+        output = job["outputs"][0]
+        path = Path(output["output_path"])
+        assert path.is_file() and path.suffix == ".mp4" and path.stat().st_size > 0
+        assert output["duration_s"] > 1.0
+        assert Path(output["subtitle_path"]).is_file()
+        assert Path(output["work_dir"]).name == job["job_id"]
+        media = probe_media(path)
+        assert media["video"]["width"] == 320 and media["video"]["height"] == 568
+        assert media["duration_s"] == pytest.approx(output["duration_s"], abs=0.8)
+    runner.shutdown(wait=True)
+
 
 
 

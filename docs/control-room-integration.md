@@ -149,6 +149,8 @@ curl -s http://127.0.0.1:8000/api/health
 | POST | `/api/jobs/{job_id}/cancel` | 위와 같은 취소(DELETE 를 못 쓰는 클라이언트용 별칭) | 200 |
 | GET | `/api/jobs?project_id=&limit=` | 잡 목록(최신순, 재시작 후에는 `projects/{id}/jobs/*.json` 이력) | 200 |
 
+렌더 잡이 실패하면(취소는 제외) 서버가 편을 `blocked` 로 바꾸고 `blocked_reason` 에 실패 종류(`[설정]`/`[엔진]`/`[렌더]`)와 사유를 남긴다. 홈의 "막힌 편" 배너는 `GET /api/projects?status=blocked` 로 잡는다. `SHORTS_AUTO_BLOCK=0` 이면 끈다(`done`/`trash` 는 건드리지 않음).
+
 오류: `400` 규격 오류(`detail` 문자열), `404` 없는 프로젝트/씬/잡, `409` 같은 id 생성 시도.
 
 ### 예시
