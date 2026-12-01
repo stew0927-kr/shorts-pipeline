@@ -261,7 +261,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인. 장면 길이는 렌더와 같은 식 `max(head+발화+tail, 힌트)` 이라 `total_duration_s` 가 mp4 길이와 같다 |
 | `POST /api/projects/{id}/hook-chips` | `{topic?, tone?, profile?, lang?, count?, candidates?}` | `HookChipResult.to_dict()` + `project_id` | `candidates` 가 있으면 그것을 앞에 쓰고 모자라면 규칙으로 채움 |
 | `GET /api/profiles` | — | `{profiles[], count, default, planner_tones[]}` | 프로필 YAML 만 읽음(키·네트워크 없음) |
-| `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?}` | `{job_id, status, poll_url}` (202) | `profile` 생략 시 편 프로필(`episode.profile`) → 없으면 `default`. 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
+| `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?, sentences?, sentences_lang?}` | `{job_id, status, poll_url}` (202) | `profile` 생략 시 편 프로필(`episode.profile`) → 없으면 `default`. `sentences`(씬 id → 문장들)는 `sentences_lang`(기본: 대본 기본 언어)의 대본 문장 대신 그 문장으로 합성·자막한다. 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
 
 공통 규칙: 이 엔드포인트들은 **대본/소재를 저장하는 것 외에 부수 효과가 없다**. `tts-sync` 와
 `hook-chips` 는 계산만 하고, 실패해도 `story.json` 은 바뀌지 않는다. 파이프라인 패키지가 없는

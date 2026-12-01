@@ -87,6 +87,9 @@ class RenderIn(BaseModel):
     ``profile`` 은 **요청에 적힐 때만** 프로필을 덮어쓴다(생략 = ``episode.profile`` → 없으면
     ``default``). 관제실/Hermes 가 ``project_id`` 만 보내도 프로젝트가 고른 채널 컨셉으로 나간다.
 
+    ``sentences``(씬 id -> 문장들)를 보내면 그 언어(``sentences_lang``, 생략 시 대본 기본 언어)의
+    나레이션 대신 이 문장으로 합성·자막한다(스튜디오 ③ 의 사람이 나눈 문장).
+
     자막 위치·원어 자막 블러는 ``subtitle_y``/``blur_original_subtitles``/``blur_box``
     또는 ``layout: {...}`` 로 보낸다. 보내면 프로젝트 저장값(``meta.control_room.render``)
     으로 남아 다음 렌더도 같은 자리에서 나온다.
@@ -104,6 +107,8 @@ class RenderIn(BaseModel):
     blur_original_subtitles: bool | None = None
     blur_box: dict[str, Any] | None = None
     layout: dict[str, Any] | None = None
+    sentences: dict[str, list[str]] | None = None
+    sentences_lang: str | None = None
 
 
 class EpisodeIn(BaseModel):

@@ -358,6 +358,7 @@ STUB_PIPELINE = {
         "    log: object = print\n"
         "    voice_overrides: dict = field(default_factory=dict)\n"
         "    layout: object = None\n"
+        "    text_overrides: dict = field(default_factory=dict)\n"
         "\n"
         "\n"
         "class _Result:\n"

@@ -550,3 +550,92 @@ def test_tts_sync_total_duration_matches_render(client: TestClient) -> None:
     assert timeline["scenes"][1]["render_duration_s"] == pytest.approx(6.0)
     # 컷 총 길이(④)도 같은 값이다.
     assert timeline["scenes"][-1]["end_s"] == pytest.approx(timeline["total_duration_s"])
+
+
+# ---------------------------------------------------------------------------
+# ③ 대본 문장 편집 저장 · 렌더 반영 (P0-1)
+# ---------------------------------------------------------------------------
+#: 실제 렌더를 CI 에서 몇 초에 끝내기 위한 축소 프로필(무음 TTS, 360x640, ultrafast).
+TINY_RENDER_PROFILE = """extends: default
+name: tiny_test
+video:
+  width: 360
+  height: 640
+  fps: 12
+  crf: 32
+  preset: ultrafast
+tts:
+  provider: silent
+  speed: 1.0
+  rate: "+0%"
+output:
+  dir: output
+  work_dir: build
+  filename: "output_{lang}.mp4"
+"""
+
+
+def test_scene_narration_save_roundtrip(client: TestClient) -> None:
+    """UI 가 쓰는 씬 하나 저장 경로 — 다른 씬·다른 언어를 건드리지 않는다."""
+    _create(client)
+    before = client.get("/api/projects/promo-demo").json()
+    scene_one = next(item for item in before["scenes"] if item["id"] == "scene_01")
+    assert scene_one["heading"]["ko"] == "밤"  # 다른 필드가 남아 있는지 비교용
+
+    response = client.put(
+        "/api/projects/promo-demo/scenes/scene_01",
+        json={"narration": {"ko": "고친 첫 문장. 고친 둘째 문장."}},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["scene"]["narration"]["ko"] == "고친 첫 문장. 고친 둘째 문장."
+
+    # 새로고침(= 다시 GET)해도 편집이 남는다
+    detail = client.get("/api/projects/promo-demo").json()
+    scenes = {item["id"]: item for item in detail["scenes"]}
+    assert scenes["scene_01"]["narration"]["ko"] == "고친 첫 문장. 고친 둘째 문장."
+    assert scenes["scene_01"]["heading"]["ko"] == "밤"
+    assert scenes["scene_02"]["narration"]["ko"] == "다음에 또 오겠습니다."
+
+    # 저장한 대본이 곧 tts-sync 의 입력이다(문장을 다시 보내지 않아도).
+    synced = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()
+    assert [item["text"] for item in synced["scenes"][0]["sentences"]] == ["고친 첫 문장.", "고친 둘째 문장."]
+
+
+def test_render_uses_edited_sentences_end_to_end(client: TestClient, tmp_path: Path) -> None:
+    """렌더가 편집한 문장으로 자막·나레이션을 만든다(감사 증상: 영상은 옛 문장)."""
+    import time
+
+    profile_path = tmp_path / "tiny_render.yaml"
+    profile_path.write_text(TINY_RENDER_PROFILE, encoding="utf-8")
+    _create(client)
+
+    response = client.post(
+        "/api/projects/promo-demo/render",
+        json={
+            "mode": "pipeline",
+            "profile": str(profile_path),
+            "langs": ["ko"],
+            "sentences": {
+                "scene_01": ["사람이 고친 첫 문장.", "사람이 고친 둘째 문장."],
+                "scene_99": ["없는 씬 문장"],
+            },
+            "sentences_lang": "ko",
+        },
+    )
+    assert response.status_code == 202, response.text
+    job = {}
+    for _ in range(300):
+        job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+        if job["status"] in {"succeeded", "failed", "unavailable"}:
+            break
+        time.sleep(0.2)
+    assert job["status"] == "succeeded", job.get("error") or job
+    assert job["request"]["sentences"]["scene_01"] == ["사람이 고친 첫 문장.", "사람이 고친 둘째 문장."]
+    assert job["request"]["sentences_lang"] == "ko"
+
+    subtitle = Path(job["outputs"][0]["subtitle_path"]).read_text(encoding="utf-8")
+    assert "사람이 고친 첫 문장." in subtitle
+    assert "사람이 고친 둘째 문장." in subtitle
+    assert "밤이 내려왔습니다" not in subtitle  # 옛 문장은 렌더에 들어가지 않는다
+    # 없는 씬 id 는 조용히 버리지 않고 경고로 남긴다
+    assert any("scene_99" in warning for warning in job["warnings"])
