@@ -83,7 +83,7 @@ shorts-pipeline/
 │  ├─ server/       FastAPI 서버(프로젝트·편 상태·소재 필터·tts-sync·렌더 잡)
 │  └─ mcp_bridge/   관제실/Hermes 용 MCP 도구
 ├─ tests/           pytest 스모크 + 구조 경계 테스트
-├─ docs/            ARCHITECTURE.md(구조 지도), 연동·UI·비용(GCP 크레딧) 문서
+├─ docs/            ARCHITECTURE.md(구조 지도), ROADMAP.md(수정 계획), 연동·UI·비용(GCP 크레딧) 문서
 └─ ui/              스튜디오 6단계 편 작업 화면 + 디자인 프로토타입(정적 HTML/CSS/JS)
 ```
 
@@ -94,6 +94,10 @@ shorts-pipeline/
 > GCP $300 환영 크레딧(**2026-11-30 ~ 2027-02-28**)으로 이 파이프라인을 24시간 서버·렌더 워커·스토리지에
 > 올리는 방법과, 그 크레딧으로 **결제되지 않는 곳**(AI Studio Gemini API·구 Vertex AI)은
 > [`docs/GCP_CREDIT_GUIDE.md`](docs/GCP_CREDIT_GUIDE.md) 에 정리되어 있습니다.
+
+> 2026-12-01 전수 감사에서 나온 고칠 것(P0 5 · P1 9 · P2 8)과 작업 순서·완료 기준은
+> [`docs/ROADMAP.md`](docs/ROADMAP.md) 에 체크리스트로 있습니다. 코드를 고치기 전에
+> 지금 어디까지 끝났는지(`[x]`)를 먼저 보세요.
 
 ---
 
