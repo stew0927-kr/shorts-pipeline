@@ -192,6 +192,7 @@ class ProviderTests(unittest.TestCase):
 
 
 class CueTests(unittest.TestCase):
+    """자막 큐 나누기(순수 함수)."""
     def test_split_cues_without_words(self) -> None:
         text = "첫 번째 문장입니다. 두 번째 문장은 조금 더 길게 이어집니다. 마지막 문장."
         cues = split_cues(text, 9.0, max_chars_per_line=14, max_lines=2)
@@ -224,6 +225,27 @@ class CueTests(unittest.TestCase):
     def test_cues_are_offset_per_scene(self) -> None:
         cues = split_cues("하나. 둘.", 3.0, offset_s=10.0)
         self.assertGreaterEqual(cues[0].start_s, 10.0)
+
+    def test_no_orphan_single_word_tail_cue(self) -> None:
+        """3줄 문장이 "2줄 + 떠올린다." 로 갈라져 마지막 한 단어만 잠갔다 사라지지 않는다."""
+        text = "제우스는 잊으려 해도 잊을 수 없는 예언을 떠올린다."
+        cues = split_cues(text, 3.54, max_chars_per_line=12, max_lines=2)
+        self.assertGreaterEqual(len(cues), 2)
+        for cue in cues:
+            self.assertNotEqual(cue.text, "떠올린다.")
+            self.assertGreaterEqual(display_width(cue.text), 12 * 0.5)  # 짧은 고아 줄 없음
+            self.assertGreaterEqual(cue.duration_s, 0.7)  # MIN_CUE_S
+        self.assertEqual(" ".join(cue.text for cue in cues), text)  # 글자는 하나도 잃지 않는다
+
+    def test_tail_cue_lines_are_balanced(self) -> None:
+        text = "그러나 제우스는 그 예언을 잊으려 해도 잊을 수 없어 매일 밤 같은 꿈을 꾸었다."
+        cues = split_cues(text, 8.0, max_chars_per_line=18, max_lines=2)
+        self.assertEqual(len(cues), 2)  # 원래는 2줄 + "꾸었다." 였다
+        self.assertNotIn("꾸었다.", [cue.text for cue in cues])
+        widths = [display_width(cue.text) for cue in cues]
+        self.assertLessEqual(abs(widths[0] - widths[1]), 18 * 0.5)  # 균등 배분
+        self.assertAlmostEqual(cues[0].end_s, cues[1].start_s, delta=0.01)
+        self.assertEqual(" ".join(cue.text for cue in cues), text)
 
     def test_wrap_cue_text(self) -> None:
         lines = wrap_cue_text("아주 긴 문장이 자막 두 줄을 넘어가면 마지막 줄을 말줄임으로 자른다", 10, 2)

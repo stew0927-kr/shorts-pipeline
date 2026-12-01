@@ -200,6 +200,8 @@ def _split_units(text: str, width_limit: float, per_line: int) -> list[tuple[str
 
     문장 -> 줄(``per_line`` 폭) -> 큐(``max_lines`` 줄) 순으로 묶는다. 합성기의 줄바꿈과
     같은 규칙을 쓰기 때문에, 큐가 두 줄을 넘어 말줄임으로 잘리는 일이 거의 없다.
+    마지막 큐가 짧은 한 줄로 떨어지면(예: "2줄 + 떠올린다.") 마지막 두 묶음을 어절 단위로
+    다시 나눠 줄 수를 고르게 배분한다(P1-9).
     """
     max_lines = max(1, int(round(width_limit / max(1, per_line))))
     units: list[tuple[str, int, int]] = []
@@ -208,15 +210,66 @@ def _split_units(text: str, width_limit: float, per_line: int) -> list[tuple[str
         start = text.index(sentence, cursor)
         cursor = start + len(sentence)
         lines = _wrap_lines(sentence, per_line)
-        group: list[tuple[str, int, int]] = []
+        groups: list[list[tuple[str, int, int]]] = []
         for line in lines:
-            if group and len(group) >= max_lines:
-                units.append(_join_group(group, start))
-                group = []
-            group.append(line)
-        if group:
-            units.append(_join_group(group, start))
+            if groups and len(groups[-1]) >= max_lines:
+                groups.append([])
+            if not groups:
+                groups.append([])
+            groups[-1].append(line)
+        groups = _balance_groups(groups, per_line, width_limit)
+        units.extend(_join_group(group, start) for group in groups)
     return [unit for unit in units if unit[0].strip()]
+
+
+def _balance_groups(
+    groups: list[list[tuple[str, int, int]]],
+    per_line: int,
+    width_limit: float,
+) -> list[list[tuple[str, int, int]]]:
+    """마지막 묶음이 짧은 한 줄(“고아 줄”)이면 마지막 두 묶음을 어절 단위로 다시 나눈다.
+
+    예) 3줄 문장이 [2줄] + [“떠올린다.”] 로 갈라져 마지막 한 단어만 잠갔다 사라지는 문제.
+    두 묶음의 폭을 반으로 나누는 어절 경계를 찾아, 각 묶음이 ``width_limit`` 안에 들게 한다.
+    문장 경계는 넘지 않는다(다른 문장과 합치지 않는다).
+    """
+    if len(groups) < 2:
+        return groups
+    tail = groups[-1]
+    if len(tail) != 1 or display_width(tail[0][0]) >= per_line * 0.8:
+        return groups
+
+    combined = " ".join(line[0] for group in groups[-2:] for line in group)
+    span_start = groups[-2][0][1]
+    span_end = groups[-1][-1][2]
+    if len(combined) != span_end - span_start:
+        # 공백 없이 긴 토큰을 글자 단위로 쪼갠 경우 위치가 어긋난다 — 시간이 틀어지지 않게 건너뛴다.
+        return groups
+    if display_width(combined) <= width_limit:
+        # 두 줄로 다 들어가면 그냥 하나의 큐로 합친다.
+        return groups[:-2] + [[(combined, span_start, span_end)]]
+
+    start = span_start
+    words = [
+        (match.group(0), start + match.start(), start + match.end())
+        for match in re.finditer(r"\S+", combined)
+    ]
+    best: tuple[float, int] | None = None
+    for index in range(1, len(words)):
+        first = display_width(" ".join(word for word, _, _ in words[:index]))
+        second = display_width(" ".join(word for word, _, _ in words[index:]))
+        if first > width_limit or second > width_limit:
+            continue
+        score = abs(first - second)
+        if best is None or score < best[0]:
+            best = (score, index)
+    if best is None:
+        return groups
+
+    index = best[1]
+    left = (" ".join(word for word, _, _ in words[:index]), words[0][1], words[index - 1][2])
+    right = (" ".join(word for word, _, _ in words[index:]), words[index][1], words[-1][2])
+    return groups[:-2] + [[left], [right]]
 
 
 def _join_group(group: list[tuple[str, int, int]], base: int = 0) -> tuple[str, int, int]:

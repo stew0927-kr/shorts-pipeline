@@ -322,6 +322,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | 플래너 기본값(5~6컷, 32/38초, 비트 가중치) | `src/planner/contract.py` | `DEFAULT_SCENE_COUNT`, `DEFAULT_DURATION_S`, `ROLE_WEIGHT` |
 | 발화 속도 추정(자막 길이 예산) | `src/planner/text.py` | `KO_CHARS_PER_SEC`, `EN_WORDS_PER_SEC` |
 | 자막 최소 표시 시간 | `src/subtitles.py` | `MIN_CUE_S` |
+| 자막 큐 균형(고아 줄 방지) | `src/subtitles.py` | `_balance_groups` — "2줄 + 한 단어" 처럼 마지막이 짧은 한 줄이면 마지막 두 묶음을 어절 단위로 균등 재분배 |
 
 환경변수(전부 선택):
 
