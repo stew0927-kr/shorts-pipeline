@@ -79,7 +79,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: `SceneTiming` 이 head/tail 패딩과 렌더 길이를 들고, `total_duration_s` 가
               `pipeline.build_language` 의 `duration = head + 발화 + tail(≥힌트)` 와 같아진다(테스트 2개).
   - 검증: `python -m pytest tests/test_cached_sentence_tts.py tests/test_episode_api.py -q -k "timeline or tts_sync"`
-- [ ] **P0-1** 스튜디오 ③ 문장 편집이 저장되지도, 렌더에 들어가지도 않는다
+- [x] **P0-1** 스튜디오 ③ 문장 편집이 저장되지도, 렌더에 들어가지도 않는다 — PR #12 · `e54f7c3`
   - 대상: `ui/studio.js`(`#lineList` input 핸들러, `sentencesPayload`, `syncTts`),
           `src/server/app.py`(`RenderIn`), `src/server/jobs.py`, `src/pipeline.py`
   - 증상: 문장을 고치고 새로고침하면 원문으로 돌아가고, 렌더는 옛 `narration` 을 다시 합성한다.
@@ -187,3 +187,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P0-3 렌더 기본 프로필 | #9 | `58f8211` | 2026-12-01 | 188 passed |
 | P1-5·P1-7·P1-8 요구사항·렌더러·BGM | #10 | `3d253b2` | 2026-12-01 | 197 passed |
 | P0-5 tts-sync 패딩 일치 | #11 | `c97e6c4` | 2026-12-01 | 201 passed |
+| P0-1 ③ 문장 편집 저장·렌더 반영 | #12 | `e54f7c3` | 2026-12-01 | 203 passed |
