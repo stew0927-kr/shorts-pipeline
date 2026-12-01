@@ -82,7 +82,10 @@ class ProjectIn(BaseModel):
 
 
 class RenderIn(BaseModel):
-    """렌더 요청. 생략하면 프로필 default, 대본의 모든 언어.
+    """렌더 요청. ``profile`` 을 생략하면 프로젝트 편 프로필을 따르고, 대본의 모든 언어를 렌더한다.
+
+    ``profile`` 은 **요청에 적힐 때만** 프로필을 덮어쓴다(생략 = ``episode.profile`` → 없으면
+    ``default``). 관제실/Hermes 가 ``project_id`` 만 보내도 프로젝트가 고른 채널 컨셉으로 나간다.
 
     자막 위치·원어 자막 블러는 ``subtitle_y``/``blur_original_subtitles``/``blur_box``
     또는 ``layout: {...}`` 로 보낸다. 보내면 프로젝트 저장값(``meta.control_room.render``)
@@ -91,7 +94,7 @@ class RenderIn(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    profile: str = "default"
+    profile: str | None = None
     langs: list[str] | None = None
     dry_run: bool = False
     stills_only: bool = False

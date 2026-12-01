@@ -382,3 +382,106 @@ def test_profiles_endpoint_lists_channel_concepts(client: TestClient) -> None:
     assert layout["blur_box"]["mode"] == "blur"
     assert "hooking_promo" in body["planner_tones"]
     assert all("error" not in item for item in body["profiles"])
+
+
+# ---------------------------------------------------------------------------
+# 렌더 기본 프로필 — 요청에 profile 이 없으면 프로젝트 편 프로필을 따른다 (P0-3)
+# ---------------------------------------------------------------------------
+def test_render_without_profile_follows_project_profile(client: TestClient) -> None:
+    _create(client, episode={"profile": "product_promo"})
+
+    response = client.post("/api/projects/promo-demo/render", json={"langs": ["ko"], "dry_run": True})
+    assert response.status_code == 202, response.text
+    job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+    assert job["request"]["profile"] == "product_promo"
+    assert job["request"]["profile_source"] == "episode"
+
+
+def test_render_profile_in_request_wins_over_project_profile(client: TestClient) -> None:
+    _create(client, episode={"profile": "product_promo"})
+
+    response = client.post(
+        "/api/projects/promo-demo/render",
+        json={"profile": "default", "dry_run": True},
+    )
+    assert response.status_code == 202, response.text
+    job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+    assert job["request"]["profile"] == "default"
+    assert job["request"]["profile_source"] == "request"
+
+
+def test_render_without_any_profile_falls_back_to_default(client: TestClient, store: ProjectStore) -> None:
+    _create(client)
+    path = store.story_path("promo-demo")
+    story = json.loads(path.read_text(encoding="utf-8"))
+    story["meta"]["control_room"].pop("episode", None)  # 편 프로필이 저장된 적 없는 대본
+    path.write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+
+    response = client.post("/api/projects/promo-demo/render", json={"dry_run": True})
+    assert response.status_code == 202, response.text
+    job = client.get(f"/api/jobs/{response.json()['job_id']}").json()
+    assert job["request"]["profile"] == "default"
+    assert job["request"]["profile_source"] == "fallback"
+
+
+def test_render_options_resolve_profile_directly() -> None:
+    """API 를 거치지 않는 경로(MCP 로컬 백엔드·테스트)도 같은 규칙을 따른다."""
+    from src.server.jobs import RenderOptions
+
+    story = {"meta": {"control_room": {"episode": {"profile": "myth_papercraft"}}}}
+    options = RenderOptions.from_payload({"dry_run": True})
+    assert options.profile is None  # 생략 = 아직 모름
+    assert options.resolve_profile(story) == "myth_papercraft"
+    assert options.profile_source == "episode"
+    # 이미 정해진 값은 두 번 불러도 그대로다(프로필을 다시 덮어쓰지 않는다).
+    assert options.resolve_profile(None) == "myth_papercraft"
+    assert RenderOptions.from_payload(None).resolve_profile({"meta": {}}) == "default"
+
+
+def test_pipeline_render_uses_project_profile(client: TestClient) -> None:
+    """실제 파이프라인 경로(_render_with_pipeline)도 편 프로필을 따른다(dry_run·오프라인)."""
+    import time
+
+    _create(client, episode={"profile": "product_promo"})
+    response = client.post(
+        "/api/projects/promo-demo/render",
+        json={"mode": "pipeline", "langs": ["ko"], "dry_run": True},
+    )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    job = {}
+    for _ in range(60):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in {"succeeded", "failed", "unavailable"}:
+            break
+        time.sleep(0.1)
+    assert job["status"] == "succeeded", job
+    assert job["request"]["profile"] == "product_promo"
+    assert job["outputs"][0]["lang"] == "ko"
+    assert job["outputs"][0]["dry_run"] is True
+
+
+def test_pipeline_render_loads_the_resolved_profile(client: TestClient, store: ProjectStore) -> None:
+    """해석된 프로필 이름이 실제 load_profile 까지 전달되는지(없는 프로필이면 그 이름으로 실패)."""
+    import time
+
+    _create(client)
+    path = store.story_path("promo-demo")
+    story = json.loads(path.read_text(encoding="utf-8"))
+    story["meta"]["control_room"]["episode"]["profile"] = "no-such-profile"
+    path.write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+
+    response = client.post(
+        "/api/projects/promo-demo/render",
+        json={"mode": "pipeline", "langs": ["ko"], "dry_run": True},
+    )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    job = {}
+    for _ in range(60):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in {"succeeded", "failed", "unavailable"}:
+            break
+        time.sleep(0.1)
+    assert job["status"] == "failed", job
+    assert "no-such-profile" in (job["error"] or "")
