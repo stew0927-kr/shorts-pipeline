@@ -528,9 +528,13 @@ class RenderRunner:
             )
         except JobCancelled as exc:
             log.info("렌더 잡 취소: %s (%s)", job_id, exc)
+            # 취소된 렌더의 반쪽 중간물은 쓸모가 없다 — 지운다.
+            self._discard_work_dir(project_id, job_id)
             self._finish_cancelled(job_id, f"취소되었습니다: {exc}" if str(exc) else "사용자 요청으로 취소되었습니다.")
         except Exception as exc:  # noqa: BLE001 - 잡 실패는 상태로 남긴다
             log.exception("렌더 잡 실패: %s", job_id)
+            if not _env_flag(KEEP_WORK_ENV, default=True):
+                self._discard_work_dir(project_id, job_id)
             blocked, blocked_reason = self._mark_blocked(project_id, exc)
             self.registry.update(
                 job_id,
@@ -548,6 +552,15 @@ class RenderRunner:
             )
 
     # -- 실패 -> 막힘 -------------------------------------------------------
+    def _discard_work_dir(self, project_id: str, job_id: str) -> None:
+        """이번 잡의 작업 폴더를 지운다(실패·취소된 반쪽 클립·자막 정리)."""
+        import shutil
+
+        try:
+            shutil.rmtree(self.work_dir_for(project_id, job_id), ignore_errors=True)
+        except OSError as exc:  # pragma: no cover - 권한/경합
+            log.warning("작업 폴더를 지우지 못했습니다: %s (%s)", job_id, exc)
+
     def _mark_blocked(self, project_id: str, exc: BaseException) -> tuple[bool, str | None]:
         """사람이 풀어야 하는 실패를 편 상태 ``blocked`` 로 남긴다(홈의 '막힌 편' 배너).
 

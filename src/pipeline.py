@@ -61,6 +61,8 @@ class BuildOptions:
     out_dir: Path | None = None
     make_clips: bool = True
     keep_work: bool = True
+    #: 빌드가 실패했을 때 이번 빌드의 작업 폴더(반쪽 클립·자막·나레이션)를 지운다.
+    clean_on_failure: bool = True
     dry_run: bool = False
     bgm: Path | None = None
     log: Callable[[str], None] = print
@@ -213,46 +215,52 @@ def build_language(
             work_dir=work_dir,
         )
 
-    requests = [
-        RenderRequest.from_profile(
-            plan.scene,
-            lang,
-            plan.duration_s,
-            render_dir,
-            profile,
-            script_title=script.title_for(lang),
-            index=index,
-            total=len(plans),
-            make_clip=options.make_clips,
-            subtitle_text=plan.text,
+    out_path = output_path_for(script, profile, lang, out_dir)
+    output_existed = out_path.exists()
+    try:
+        requests = [
+            RenderRequest.from_profile(
+                plan.scene,
+                lang,
+                plan.duration_s,
+                render_dir,
+                profile,
+                script_title=script.title_for(lang),
+                index=index,
+                total=len(plans),
+                make_clip=options.make_clips,
+                subtitle_text=plan.text,
+                layout=layout,
+            )
+            for index, plan in enumerate(plans)
+        ]
+        renderer.prepare(requests)
+        for index, (plan, request) in enumerate(zip(plans, requests)):
+            log(f"[{lang}] 렌더: {plan.scene.id} ({plan.duration_s:.2f}s)")
+            plan.render = renderer.render(request)
+            if plan.render.used_fallback:
+                # 어탭터별 meta 키를 읽지 않고, 렌더러가 계약 필드에 남긴 폴백 사실만 본다.
+                warnings.append(
+                    f"{plan.scene.id}: '{plan.render.requested_renderer}' 대신 "
+                    f"'{plan.render.renderer}' 로 렌더했습니다 ({plan.render.fallback_reason})"
+                )
+
+        composer = composer or create_composer(profile=profile, work_dir=work_dir)
+        log(f"[{lang}] 합성: {out_path}")
+        artifacts = composer.compose(
+            [plan.render for plan in plans if plan.render],
+            [plan.track for plan in plans if plan.track],
+            cues,
+            out_path,
+            bgm=bgm,
+            title=script.title_for(lang),
             layout=layout,
         )
-        for index, plan in enumerate(plans)
-    ]
-    renderer.prepare(requests)
-    for index, (plan, request) in enumerate(zip(plans, requests)):
-        log(f"[{lang}] 렌더: {plan.scene.id} ({plan.duration_s:.2f}s)")
-        plan.render = renderer.render(request)
-        if plan.render.used_fallback:
-            # 어탭터별 meta 키를 읽지 않고, 렌더러가 계약 필드에 남긴 폴백 사실만 본다.
-            warnings.append(
-                f"{plan.scene.id}: '{plan.render.requested_renderer}' 대신 "
-                f"'{plan.render.renderer}' 로 렌더했습니다 ({plan.render.fallback_reason})"
-            )
-
-    composer = composer or create_composer(profile=profile, work_dir=work_dir)
-    out_path = output_path_for(script, profile, lang, out_dir)
-    log(f"[{lang}] 합성: {out_path}")
-    artifacts = composer.compose(
-        [plan.render for plan in plans if plan.render],
-        [plan.track for plan in plans if plan.track],
-        cues,
-        out_path,
-        bgm=bgm,
-        title=script.title_for(lang),
-        layout=layout,
-    )
-    warnings.extend(getattr(artifacts, "warnings", []) or [])
+        warnings.extend(getattr(artifacts, "warnings", []) or [])
+    except Exception:
+        # 실패하면 반쪽 클립·자막·wav 를 남기지 않는다(다음 빌드가 헷갈리지 않게).
+        _cleanup_failed_build(work_dir, out_path, options, output_existed=output_existed)
+        raise
 
     result = BuildResult(
         script_slug=script.slug,
@@ -299,6 +307,24 @@ def build(
             )
         )
     return results
+
+
+def _cleanup_failed_build(
+    work_dir: Path,
+    out_path: Path,
+    options: BuildOptions,
+    *,
+    output_existed: bool,
+) -> None:
+    """실패한 빌드의 중간물을 정리한다(기존에 있던 멀쩡한 mp4 는 지우지 않는다)."""
+    if options.clean_on_failure:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    try:
+        # 이번 빌드가 새로 만들었거나 0바이트로 남긴 출력은 반쪽 산출물이다.
+        if out_path.exists() and (not output_existed or out_path.stat().st_size == 0):
+            out_path.unlink()
+    except OSError:
+        pass
 
 
 def _text_overrides_for(options: BuildOptions, lang: str) -> dict[str, str]:

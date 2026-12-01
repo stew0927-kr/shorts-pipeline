@@ -22,7 +22,15 @@ if str(ROOT) not in sys.path:
 
 from src.composer.ffmpeg_composer import FFmpegComposer, ass_time, display_width, wrap_cue_text
 from src.media import has_ffmpeg, probe_duration
-from src.models import LocalizedText, NarrationTrack, ScriptError, StoryScript, SubtitleCue, WordTiming
+from src.models import (
+    LocalizedText,
+    NarrationTrack,
+    SceneRender,
+    ScriptError,
+    StoryScript,
+    SubtitleCue,
+    WordTiming,
+)
 from src.pipeline import BuildOptions, build_language, split_cues
 from src.profile import DEFAULT_PALETTE, Profile, load_profile
 from src.providers.renderer import create_renderer, renderer_names
@@ -458,3 +466,111 @@ class BgmResolutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class FailingBuildTests(unittest.TestCase):
+    """실패한 빌드가 반쪽 중간물을 남기지 않는가 (P1-4)."""
+
+    class _ExplodingRenderer:
+        name = "exploding"
+
+        def prepare(self, requests):
+            raise RuntimeError("렌더 엔진이 멈췄습니다")
+
+        def render(self, request):  # pragma: no cover - prepare 에서 먼저 실패
+            raise AssertionError("render 가 불리면 안 됩니다")
+
+    class _StaticRenderer:
+        name = "static"
+
+        def __init__(self, still: Path) -> None:
+            self.still = still
+
+        def prepare(self, requests) -> None:
+            return None
+
+        def render(self, request):
+            return SceneRender(
+                scene_id=request.scene.id,
+                lang=request.lang,
+                duration_s=request.duration_s,
+                still_path=self.still,
+                renderer=self.name,
+            )
+
+    class _ExplodingComposer:
+        name = "exploding"
+
+        def __init__(self, payload: bytes | None = b"") -> None:
+            self.payload = payload
+
+        def compose(self, renders, tracks, cues, out_path, **kwargs):
+            if self.payload is not None:
+                Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(out_path).write_bytes(self.payload)
+            raise RuntimeError("합성 실패")
+
+    def _script(self):
+        return StoryScript.from_dict(
+            {"title": "실패 정리", "scenes": [{"narration": "한 장면만 있는 대본."}]}
+        )
+
+    def test_failed_build_removes_its_work_dir(self) -> None:
+        profile = tiny_profile(load_profile("myth_papercraft"))
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "build" / "job_fail"
+            out_dir = Path(tmp) / "output"
+            with self.assertRaises(RuntimeError):
+                build_language(
+                    self._script(),
+                    profile,
+                    "ko",
+                    tts=create_tts("silent"),
+                    renderer=self._ExplodingRenderer(),
+                    options=BuildOptions(work_dir=work_dir, out_dir=out_dir, log=lambda _m: None),
+                )
+            self.assertFalse(work_dir.exists(), "실패한 빌드의 중간물이 남았습니다")
+
+    def test_failed_compose_removes_half_written_output(self) -> None:
+        profile = tiny_profile(load_profile("myth_papercraft"))
+        with tempfile.TemporaryDirectory() as tmp:
+            still = Path(tmp) / "still.png"
+            still.write_bytes(b"\x89PNG\r\n\x1a\n")
+            out_dir = Path(tmp) / "output"
+            with self.assertRaises(RuntimeError):
+                build_language(
+                    self._script(),
+                    profile,
+                    "ko",
+                    tts=create_tts("silent"),
+                    renderer=self._StaticRenderer(still),
+                    composer=self._ExplodingComposer(b""),
+                    options=BuildOptions(
+                        work_dir=Path(tmp) / "build" / "job_half", out_dir=out_dir, log=lambda _m: None
+                    ),
+                )
+            output = out_dir / "output_ko.mp4"  # 프로필 파일명 규칙
+            self.assertFalse(output.exists(), "0바이트 반쪽 산출물이 남았습니다")
+
+    def test_failed_compose_keeps_a_previous_good_output(self) -> None:
+        profile = tiny_profile(load_profile("myth_papercraft"))
+        with tempfile.TemporaryDirectory() as tmp:
+            still = Path(tmp) / "still.png"
+            still.write_bytes(b"\x89PNG\r\n\x1a\n")
+            out_dir = Path(tmp) / "output"
+            out_dir.mkdir(parents=True)
+            output = out_dir / "output_ko.mp4"
+            output.write_bytes(b"previously-good-video")
+            with self.assertRaises(RuntimeError):
+                build_language(
+                    self._script(),
+                    profile,
+                    "ko",
+                    tts=create_tts("silent"),
+                    renderer=self._StaticRenderer(still),
+                    composer=self._ExplodingComposer(None),  # 이번엔 쓰지도 않고 실패
+                    options=BuildOptions(
+                        work_dir=Path(tmp) / "build" / "job_keep", out_dir=out_dir, log=lambda _m: None
+                    ),
+                )
+            self.assertEqual(output.read_bytes(), b"previously-good-video")

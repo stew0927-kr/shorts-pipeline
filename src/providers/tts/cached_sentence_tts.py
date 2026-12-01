@@ -29,6 +29,7 @@ import os
 import re
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -52,6 +53,14 @@ INDEX_VERSION = 1
 DEFAULT_INNER = "edge_tts"
 MIN_SPEED = 0.5
 MAX_SPEED = 2.0
+
+#: 캐시 상한·재시도 기본값(환경변수로 조절).
+CACHE_MAX_ENTRIES_ENV = "SHORTS_TTS_CACHE_MAX_ENTRIES"
+RETRIES_ENV = "SHORTS_TTS_RETRIES"
+RETRY_DELAY_ENV = "SHORTS_TTS_RETRY_DELAY"
+DEFAULT_MAX_ENTRIES = 2000
+DEFAULT_RETRIES = 2  #: 첫 시도 + 재시도 2회 = 최대 3회
+DEFAULT_RETRY_DELAY_S = 0.5  #: 지수 백오프 기준(0.5s -> 1s -> ...)
 
 #: 문장 끝으로 보는 문자. 이 문자 뒤에 공백/줄바꿈이 올 때만 자른다(3.5초·Mr. 같은 표기를 지킨다).
 SENTENCE_END_CHARS = ".!?…。？！"
@@ -127,6 +136,24 @@ def parse_words(raw: Any) -> list[WordTiming]:
     return words
 
 
+def _stamp() -> str:
+    """캐시 엔트리 시각(초 단위 UTC ISO)."""
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _env_number(name: str, default: float, *, cast=float):
+    """환경변수 숫자(없거나 이상하면 ``default``)."""
+    raw = os.environ.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        return cast(float(raw))
+    except (TypeError, ValueError):
+        return default
+
+
 def default_cache_dir() -> Path:
     """프로젝트 밖 기본 캐시 위치 — ``SHORTS_TTS_CACHE_DIR`` 또는 ``<cwd>/build/tts_cache``."""
     env = os.environ.get(CACHE_DIR_ENV)
@@ -151,6 +178,9 @@ class CachedSentenceTTSProvider(TTSProvider):
         cache_dir: str | Path | None = None,
         speed: float | None = None,
         force: bool = False,
+        max_entries: int | None = None,
+        retries: int | None = None,
+        retry_delay_s: float | None = None,
     ) -> None:
         super().__init__(config)
         self._inner_ref = inner
@@ -159,6 +189,32 @@ class CachedSentenceTTSProvider(TTSProvider):
         self._speed = float(speed) if speed is not None else None
         self._force = bool(force)
         self._lock = threading.RLock()
+        self._max_entries = int(max_entries) if max_entries is not None else None
+        self._retries = int(retries) if retries is not None else None
+        self._retry_delay_s = float(retry_delay_s) if retry_delay_s is not None else None
+        self._last_index_write = 0.0
+
+    # -- 상한·재시도 설정 ---------------------------------------------------
+    @property
+    def max_entries(self) -> int:
+        """캐시 문장 수 상한(``SHORTS_TTS_CACHE_MAX_ENTRIES``, 0 이하면 무제한)."""
+        if self._max_entries is not None:
+            return self._max_entries
+        return int(_env_number(CACHE_MAX_ENTRIES_ENV, DEFAULT_MAX_ENTRIES, cast=int))
+
+    @property
+    def retries(self) -> int:
+        """합성 재시도 횟수(``SHORTS_TTS_RETRIES``, 첫 시도 제외)."""
+        if self._retries is not None:
+            return max(0, self._retries)
+        return max(0, int(_env_number(RETRIES_ENV, DEFAULT_RETRIES, cast=int)))
+
+    @property
+    def retry_delay_s(self) -> float:
+        """재시도 첫 대기(``SHORTS_TTS_RETRY_DELAY``, 이후 2배씩)."""
+        if self._retry_delay_s is not None:
+            return max(0.0, self._retry_delay_s)
+        return max(0.0, _env_number(RETRY_DELAY_ENV, DEFAULT_RETRY_DELAY_S))
 
     # -- 감싼 엔진 ----------------------------------------------------------
     @property
@@ -256,9 +312,10 @@ class CachedSentenceTTSProvider(TTSProvider):
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(payload + "\n", encoding="utf-8")
         os.replace(tmp, path)
+        self._last_index_write = time.monotonic()
 
     def cache_stats(self) -> dict[str, Any]:
-        """캐시 현황(문장 수·용량). UI 상태 표시용."""
+        """캐시 현황(문장 수·용량·상한). UI 상태 표시용."""
         entries = self._read_index()
         total_bytes = 0
         for entry in entries.values():
@@ -269,7 +326,77 @@ class CachedSentenceTTSProvider(TTSProvider):
             "cache_dir": str(self.cache_dir),
             "sentences": len(entries),
             "bytes": total_bytes,
+            "max_entries": self.max_entries,
         }
+
+    def _prune_entries(self, entries: dict[str, dict[str, Any]], limit: int) -> dict[str, dict[str, Any]]:
+        """상한을 넘은 캐시를 오래 안 쓴 순서(used_at)로 지운다(파일 포함)."""
+        if limit <= 0 or len(entries) <= limit:
+            return entries
+
+        def staleness(item: tuple[str, dict[str, Any]]) -> str:
+            entry = item[1]
+            return str(entry.get("used_at") or entry.get("created_at") or "")
+
+        excess = len(entries) - limit
+        for key, entry in sorted(entries.items(), key=staleness)[:excess]:
+            try:
+                self._cache_file(entry).unlink(missing_ok=True)
+            except OSError as exc:
+                log.warning("캐시 오디오를 지우지 못했습니다: %s (%s)", entry.get("file"), exc)
+            entries.pop(key, None)
+        return entries
+
+    def prune(self, limit: int | None = None) -> dict[str, Any]:
+        """캐시를 지금 줄인다(기본은 설정된 상한). 남은 현황을 돌려준다."""
+        with self._lock:
+            entries = self._read_index()
+            before = len(entries)
+            target = self.max_entries if limit is None else max(0, int(limit))
+            self._prune_entries(entries, target)
+            if len(entries) != before:
+                self._write_index(entries)
+            return {"removed": before - len(entries), **self.cache_stats()}
+
+    def _synthesize_with_retry(
+        self,
+        text: str,
+        lang: str,
+        out_path: Path,
+        *,
+        voice: str,
+        speed: float,
+    ) -> Any:
+        """감쌌 엔진 호출을 지수 백오프로 재시도한다(레이트리밋·일시 네트워크 오류).
+
+        ``TTSError``/``OSError``/``TimeoutError`` 만 재시도하고, 마지막 실패는 그대로 올린다.
+        """
+        attempts = 1 + self.retries
+        delay = self.retry_delay_s
+        for attempt in range(1, attempts + 1):
+            try:
+                return self.inner().synthesize(
+                    text,
+                    lang,
+                    out_path,
+                    voice=voice,
+                    rate=speed_to_rate(speed),
+                )
+            except (TTSError, OSError, TimeoutError) as exc:
+                if attempt >= attempts:
+                    raise
+                log.warning(
+                    "TTS 합성 실패(%d/%d), %.2fs 뒤 재시도합니다: %s (%s)",
+                    attempt,
+                    attempts,
+                    delay,
+                    text[:40],
+                    exc,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                delay = delay * 2 if delay > 0 else 0.0
+        raise TTSError("TTS 합성 재시도를 모두 소진했습니다.")  # pragma: no cover - 도달하지 않음
 
     def _ensure_cached(
         self,
@@ -297,6 +424,10 @@ class CachedSentenceTTSProvider(TTSProvider):
             if entry and str(entry.get("lang") or "") in ("", lang) and self._cache_file(entry).is_file():
                 duration = float(entry.get("duration_s") or 0.0)
                 if duration > 0:
+                    entry["used_at"] = _stamp()
+                    if time.monotonic() - self._last_index_write > 60:
+                        # 자주 쓰는 문장이 정리 대상이 되지 않도록 used_at 을 가끔 저장한다.
+                        self._write_index(entries)
                     target = out_dir / filename
                     self._copy(self._cache_file(entry), target)
                     return SentenceTiming(
@@ -317,12 +448,12 @@ class CachedSentenceTTSProvider(TTSProvider):
             # -- 캐시 미스: 감싼 엔진으로 이 문장만 합성한다 -------------------
             suffix = self.audio_suffix
             tmp = out_dir / f".{filename.rsplit('.', 1)[0]}{suffix}"
-            track = self.inner().synthesize(
+            track = self._synthesize_with_retry(
                 raw_text,
                 lang,
                 tmp,
                 voice=voice,
-                rate=speed_to_rate(speed),
+                speed=speed,
             )
             duration = float(track.duration_s or 0.0)
             if duration <= 0:
@@ -334,6 +465,7 @@ class CachedSentenceTTSProvider(TTSProvider):
             self._copy(cache_file, target)
             if tmp.exists() and tmp.resolve() != target.resolve():
                 tmp.unlink(missing_ok=True)  # 감싼 엔진이 만든 임시 파일은 남기지 않는다
+            stamp = _stamp()
             entries[key] = {
                 "file": cache_file.name,
                 "duration_s": round(duration, 3),
@@ -345,7 +477,11 @@ class CachedSentenceTTSProvider(TTSProvider):
                 "provider": self.inner_name,
                 # 단어 타임스탬프도 같이 캐시한다 — 재합성 없이 자막을 단어 단위로 맞춘다(P1-1).
                 "words": [word.to_dict() for word in (track.words or [])],
+                "created_at": stamp,
+                "used_at": stamp,
             }
+            # 상한을 넘으면 오래 안 쓴 문장캐시부터 지운다(디스크 무한 증가 방지).
+            self._prune_entries(entries, self.max_entries)
             self._write_index(entries)
             return SentenceTiming(
                 index=0,
