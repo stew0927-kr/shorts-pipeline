@@ -242,6 +242,138 @@ def test_delete_project(client: TestClient, store: ProjectStore) -> None:
 
 
 # ---------------------------------------------------------------------------
+# P0-4 — 동시 렌더 격리 · 취소 · 타임아웃 · 잡 이력
+# ---------------------------------------------------------------------------
+def test_render_jobs_use_a_separate_work_dir_per_job(client: TestClient) -> None:
+    """같은 프로젝트를 두 번 렌더해도 잡마다 다른 빌드 폴더를 쓴다(클립·자막 덮어쓰기 방지)."""
+    _create(client)
+    work_dirs: list[str] = []
+    job_ids: list[str] = []
+    for _ in range(2):
+        response = client.post(
+            "/api/projects/athena-birth/render",
+            json={"mode": "pipeline", "langs": ["ko"], "dry_run": True},
+        )
+        assert response.status_code == 202, response.text
+        job_id = response.json()["job_id"]
+        job = _wait_job(client, job_id)
+        assert job["status"] == "succeeded", job
+        job_ids.append(job_id)
+        work_dirs.append(job["outputs"][0]["work_dir"])
+
+    assert work_dirs[0] != work_dirs[1]
+    for job_id, work_dir in zip(job_ids, work_dirs):
+        assert Path(work_dir).name == job_id
+        assert Path(work_dir).parent.name == "build"
+
+
+def _slow_pipeline(runner):
+    """외부 엔진 없이 '오래 걸리는 렌더'를 흉내 낸다(장면마다 log 훅 = 취소 확인 지점)."""
+
+    def _fake(job_id: str, project_id: str, options):
+        hook = runner._log_hook(job_id)
+        for _ in range(500):
+            hook(f"[{job_id}] 가짜 장면 렌더")
+            time.sleep(0.01)
+        return (
+            [
+                {
+                    "lang": "ko",
+                    "output_path": "output_ko.mp4",
+                    "duration_s": 1.0,
+                    "subtitle_path": None,
+                    "work_dir": None,
+                    "scenes": 1,
+                    "dry_run": False,
+                }
+            ],
+            [],
+        )
+
+    return _fake
+
+
+def test_cancel_queued_and_running_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """워커가 하나면 둘째 잡은 대기한다 — 대기는 즉시, 실행 중은 다음 단계에서 취소된다."""
+    from src.server.jobs import RenderRunner
+
+    monkeypatch.setenv("SHORTS_RENDER_MODE", "pipeline")
+    store = ProjectStore(tmp_path / "projects")
+    runner = RenderRunner(store, max_workers=1)
+    runner._render_with_pipeline = _slow_pipeline(runner)  # type: ignore[method-assign]
+    with TestClient(create_app(store=store, runner=runner)) as client:
+        _create(client)
+        first = client.post("/api/projects/athena-birth/render", json={"langs": ["ko"]}).json()["job_id"]
+        deadline = time.time() + 10
+        while time.time() < deadline and runner.registry.get(first)["status"] != "running":
+            time.sleep(0.02)
+        assert runner.registry.get(first)["status"] == "running"
+
+        second = client.post("/api/projects/athena-birth/render", json={"langs": ["ko"]}).json()["job_id"]
+        assert runner.registry.get(second)["status"] in {"queued", "running"}
+        # 워커가 하나이므로 둘째는 대기 상태여야 한다(취소 즉시 끝나는지 보기 위한 전제).
+        assert runner.registry.get(second)["status"] == "queued"
+
+        cancelled = client.delete(f"/api/jobs/{second}")
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["cancelled"] is True
+        assert runner.registry.get(second)["status"] == "cancelled"
+
+        running_cancel = client.post(f"/api/jobs/{first}/cancel")
+        assert running_cancel.status_code == 200, running_cancel.text
+        assert running_cancel.json()["cancel_requested"] is True
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            job = runner.registry.get(first)
+            if job["status"] in TERMINAL:
+                break
+            time.sleep(0.02)
+        job = runner.registry.get(first)
+        assert job["status"] == "cancelled", job
+        assert job["finished_at"]
+
+        assert client.delete("/api/jobs/job_missing").status_code == 404
+        assert client.post("/api/jobs/job_missing/cancel").status_code == 404
+    runner.shutdown(wait=True)
+
+
+def test_job_status_survives_a_server_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """잡 상태 JSON 영속화 — 새 프로세스(새 레지스트리)에서도 완료/실패 이력을 본다."""
+    monkeypatch.setenv("SHORTS_RENDER_MODE", "mock")
+    store = ProjectStore(tmp_path / "projects")
+    with TestClient(create_app(store=store)) as client:
+        _create(client)
+        job_id = client.post("/api/projects/athena-birth/render", json={"langs": ["ko"]}).json()["job_id"]
+        job = _wait_job(client, job_id)
+        assert job["status"] == "unavailable"
+
+    history = tmp_path / "projects" / "athena-birth" / "jobs" / f"{job_id}.json"
+    assert history.is_file(), "잡 상태 JSON 이 남지 않았습니다"
+    assert json.loads(history.read_text(encoding="utf-8"))["status"] == "unavailable"
+
+    # “재시작”: 같은 폴더를 보는 새 스토어·새 레지스트리
+    restarted = create_app(store=ProjectStore(tmp_path / "projects"))
+    with TestClient(restarted) as client:
+        loaded = client.get(f"/api/jobs/{job_id}")
+        assert loaded.status_code == 200, loaded.text
+        assert loaded.json()["status"] == "unavailable"
+        listing = client.get("/api/jobs", params={"project_id": "athena-birth"}).json()
+        assert [item["job_id"] for item in listing["jobs"]] == [job_id]
+
+
+def test_cancelling_a_finished_job_leaves_it_alone(client: TestClient) -> None:
+    _create(client)
+    job_id = client.post("/api/projects/athena-birth/render", json={"langs": ["ko"]}).json()["job_id"]
+    assert _wait_job(client, job_id)["status"] == "unavailable"
+
+    response = client.delete(f"/api/jobs/{job_id}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "unavailable" and body["cancelled"] is False
+
+
+
+# ---------------------------------------------------------------------------
 # MCP 브릿지
 # ---------------------------------------------------------------------------
 @pytest.fixture()
@@ -372,7 +504,9 @@ STUB_PIPELINE = {
         "\n"
         "def build_language(script, profile, lang, *, tts=None, renderer=None, options=None):\n"
         "    options.log(f'[{lang}] 스텁 빌드')\n"
-        "    return _Result(lang, options.out_dir)\n"
+        "    result = _Result(lang, options.out_dir)\n"
+        "    result.work_dir = options.work_dir\n"
+        "    return result\n"
     ),
 }
 

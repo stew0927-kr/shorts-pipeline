@@ -22,7 +22,9 @@
     GET    /api/profiles                   프로필 목록(선택 드롭다운)
     POST   /api/projects/{id}/render       렌더 잡 등록 -> job_id
     GET    /api/jobs/{job_id}              렌더 진행률 조회
-    GET    /api/jobs?project_id=...        잡 목록(최신순)
+    DELETE /api/jobs/{job_id}              렌더 잡 취소(대기 즉시 / 실행 중 다음 단계)
+    POST   /api/jobs/{job_id}/cancel       위와 같은 취소(UI가 DELETE 를 못 쓸 때)
+    GET    /api/jobs?project_id=...        잡 목록(최신순, 재시작 후에는 디스크 이력)
 
 인증은 없다. 로컬(127.0.0.1)에서 관제실·웹 UI 와만 쓰는 전제이고, 외부에 열어야 한다면
 리버스 프록시 뒤에 두고 ``SHORTS_CORS_ALLOW_ORIGINS`` 를 좁혀야 한다.
@@ -246,7 +248,7 @@ def create_app(
     cors_origins: list[str] | None = None,
 ) -> FastAPI:
     store = store or ProjectStore()
-    registry = JobRegistry()
+    registry = JobRegistry(store=store)
     runner = runner or RenderRunner(store, registry=registry)
 
     app = FastAPI(
@@ -488,6 +490,28 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"잡을 찾을 수 없습니다: {job_id}")
         return job
 
+    def _cancel_job(job_id: str) -> dict[str, Any]:
+        job = runner.cancel(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"잡을 찾을 수 없습니다: {job_id}")
+        return {
+            "job_id": job["job_id"],
+            "project_id": job["project_id"],
+            "status": job["status"],
+            "cancelled": job["status"] == "cancelled",
+            "cancel_requested": bool(job.get("cancel_requested")),
+            "message": job.get("message"),
+            "job": job,
+        }
+
+    @app.delete("/api/jobs/{job_id}", summary="렌더 잡 취소")
+    def cancel_job(job_id: str) -> dict[str, Any]:
+        return _cancel_job(job_id)
+
+    @app.post("/api/jobs/{job_id}/cancel", summary="렌더 잡 취소(POST 별칭)")
+    def cancel_job_post(job_id: str) -> dict[str, Any]:
+        return _cancel_job(job_id)
+
     @app.get("/api/jobs", summary="잡 목록(최신순)")
     def list_jobs(
         project_id: str | None = Query(default=None),
@@ -509,6 +533,8 @@ def create_app(
             "render_mode": runner.mode,
             "render_modes": list(MODES),
             "default_render_mode": MODE_AUTO,
+            "render_workers": runner.max_workers,
+            "job_history": True,
         }
 
     return app

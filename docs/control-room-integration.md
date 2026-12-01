@@ -14,7 +14,7 @@
         ▼                                  ▼
 ┌────────────────────────────────────────────────────┐
 │ src/server/app.py  (FastAPI, 경량)                  │
-│   /api/health · /api/projects · /api/jobs (21개)    │
+│   /api/health · /api/projects · /api/jobs (23개)    │
 │   src/server/store.py   projects/{id}/story.json    │
 │   src/server/jobs.py    렌더 잡 큐(백그라운드 스레드) │
 │   src/mcp_bridge/tools.py  도구 6종 + 백엔드 선택    │
@@ -145,7 +145,9 @@ curl -s http://127.0.0.1:8000/api/health
 | GET | `/api/profiles` | 프로필 목록(선택 드롭다운) | 200 |
 | POST | `/api/projects/{id}/render` | 렌더 잡 등록. `profile` 생략 시 편 프로필 | 202 |
 | GET | `/api/jobs/{job_id}` | 잡 진행률 | 200 |
-| GET | `/api/jobs?project_id=&limit=` | 잡 목록(최신순) | 200 |
+| DELETE | `/api/jobs/{job_id}` | 렌더 잡 취소(대기 → 즉시 `cancelled`, 실행 중 → 다음 단계에서 중단) | 200 |
+| POST | `/api/jobs/{job_id}/cancel` | 위와 같은 취소(DELETE 를 못 쓰는 클라이언트용 별칭) | 200 |
+| GET | `/api/jobs?project_id=&limit=` | 잡 목록(최신순, 재시작 후에는 `projects/{id}/jobs/*.json` 이력) | 200 |
 
 오류: `400` 규격 오류(`detail` 문자열), `404` 없는 프로젝트/씬/잡, `409` 같은 id 생성 시도.
 
@@ -364,8 +366,10 @@ if decision.approved:
 * `PROJECTS_DIR` 는 저장소 안이든 밖이든 되지만, 여러 서버/브릿지가 **같은 폴더를 동시에** 쓰면
   마지막 저장이 이긴다(파일 단위 원자적 쓰기만 보장). 서버 하나를 정본으로 두고 나머지는 HTTP 로 붙인다.
 * `DELETE /api/projects/{id}` 는 폴더를 통째로 지운다. UI 에서는 확인 단계를 둔다.
-* 잡 상태는 메모리다. 재시작 후에는 `GET /api/jobs` 가 빈다(산출물은 `projects/{id}/output` 에 남음).
-* 렌더 산출물 경로: `projects/{id}/build`(중간물), `projects/{id}/output`(mp4).
+* 잡 상태는 `projects/{id}/jobs/{job_id}.json` 에 남는다(재시작 후에도 `GET /api/jobs` 로 완료/실패
+  이력 확인). 동시 렌더는 `SHORTS_RENDER_WORKERS`(기본 2)로 제한되고, 작업 폴더는 잡마다
+  `projects/{id}/build/{job_id}` 로 분리된다.
+* 렌더 산출물 경로: `projects/{id}/build/{job_id}`(중간물), `projects/{id}/output`(mp4).
 
 ---
 
