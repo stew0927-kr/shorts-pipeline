@@ -71,7 +71,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: 대본·CLI 어느 경로든 없는 BGM 파일은 `warnings` 에
               `"BGM 파일을 찾지 못해 넣지 않았습니다: <경로>"` 를 남기고, CLI 는 렌더 전에 알려 준다(테스트 2개).
   - 검증: `python -m pytest tests/test_pipeline_smoke.py -q -k bgm`
-- [ ] **P0-5** `tts-sync` 타임라인이 실제 렌더 길이와 다르다(head/tail 패딩 누락)
+- [x] **P0-5** `tts-sync` 타임라인이 실제 렌더 길이와 다르다(head/tail 패딩 누락) — PR #11 · `c97e6c4`
   - 대상: `src/providers/tts/cached_sentence_tts.py`(`synthesize_timeline`), `src/models.py`(`SceneTiming`),
           `src/server/tts_sync.py`, `ui/studio.js`(③ 타임코드표·④ 컷 길이)
   - 증상: 같은 편(2씬)에서 `tts-sync total_duration_s = 4.453s`, 실제 렌더 `5.203s`.
@@ -186,3 +186,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | (문서 등록) | — | `83275a4` | 2026-12-01 | 이 문서 최초 작성 |
 | P0-3 렌더 기본 프로필 | #9 | `58f8211` | 2026-12-01 | 188 passed |
 | P1-5·P1-7·P1-8 요구사항·렌더러·BGM | #10 | `3d253b2` | 2026-12-01 | 197 passed |
+| P0-5 tts-sync 패딩 일치 | #11 | `c97e6c4` | 2026-12-01 | 201 passed |
