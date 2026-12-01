@@ -348,7 +348,7 @@
       "blockedDesc", "btnBlockedFilter", "homeCount", "epGrid", "homeEmpty", "btnEmptyNew", "btnNewEpisode",
       "statusSeg", "homeApiNote", "stepKicker", "stepTitle", "stepDesc", "btnPrevStep", "btnNextStep", "stepBlocked", "btnUnblock",
       "s1Topic", "s1Links", "s1Title", "s1Lang", "s1Profiles", "s1ProfileFacts", "s1Hint", "btnCreateEpisode",
-      "swHideUsed", "assetCounts", "assetGrid", "hookRow", "btnHookRefresh", "hookTone", "sceneSelect", "btnJson",
+      "swHideUsed", "assetCounts", "assetGrid", "assetUpload", "hookRow", "btnHookRefresh", "hookTone", "sceneSelect", "btnJson",
       "btnSync", "lineList", "btnAddLine", "lineChars", "ttsStats", "btnResynth", "resynthCount", "timingBody",
       "ttsWarnings", "cutList", "cutTotal", "renderMode", "swStills", "renderBgm", "btnRender", "renderHint", "jobList",
       "s5TitleKo", "s5TitleEn", "s5TitleLines", "s5ThumbScene", "btnSaveTitle", "s5Hint", "thumbPreview", "s6Lang",
@@ -990,82 +990,198 @@
     }
   }
 
-  /* ── ② 소재 ────────────────────────────────────────────────────────── */
+  /* ── ② 소재 ──────────────────────────────────────────────────────────
+     서버가 있는 경우 편의 assets/ 폴더에 있는 실제 소재(찍은 영상·사진)를 보여 주고,
+     '쓰기'를 누르면 고른 컷의 scenes[].asset 에 그 소재를 저장한다(렌더가 그 파일을 씀).
+     서버가 없거나 폴더가 비었을 때만 예시 소재를 보여 준다. */
+  function assetKeyOf(asset) {
+    return asset && asset.path ? `path:${asset.path}` : `url:${asset.url}`;
+  }
+
+  function assetSrc(asset) {
+    const url = asset && asset.url ? String(asset.url) : "";
+    if (!url) return "";
+    return /^https?:/i.test(url) ? url : state.apiBase + url;
+  }
+
   async function loadAssets() {
-    const candidates = DEMO_ASSETS.map((a) => ({ url: a.url, label: a.label, source: a.source }));
+    let items = [];
+    let live = false;
     if (state.online && state.project) {
       try {
-        const [filtered, used] = await Promise.all([
-          api(`/api/projects/${state.project.id}/assets/filter`, { method: "POST", body: { assets: candidates } }),
-          api(`/api/projects/${state.project.id}/assets/used`),
-        ]);
-        const usedKeys = new Set((used.assets || []).map((item) => item.key));
-        state.assets = DEMO_ASSETS.map((item) => ({
-          ...item,
-          used: usedKeys.has(`url:${item.url}`) || filtered.used.some((u) => u.url === item.url),
-        })).filter((item) => !state.hideUsed || !item.used);
-        state.assetCounts = filtered.counts || { candidates: DEMO_ASSETS.length, fresh: 0, used: usedKeys.size };
+        const listing = await api(`/api/projects/${state.project.id}/assets`);
+        if (Array.isArray(listing.assets) && listing.assets.length) {
+          items = listing.assets.map((entry) => ({
+            label: entry.name,
+            kind: entry.kind,
+            path: entry.path,
+            asset_path: entry.asset_path,
+            url: entry.url,
+            bytes: entry.bytes,
+            source: entry.kind === "video" ? "영상" : entry.kind === "image" ? "사진" : entry.kind,
+            tone: entry.kind === "video" ? "#1f9d75" : "#3a2c25",
+          }));
+          live = true;
+        }
       } catch (err) {
-        state.assets = DEMO_ASSETS.map((item) => ({ ...item, used: DEMO_USED.includes(`url:${item.url}`) })).filter(
-          (item) => !state.hideUsed || !item.used
-        );
-        toast(`소재 필터 API 실패 — 예시로 보여 줍니다: ${err.message}`, { tone: "wait" });
+        toast(`소재 목록을 읽지 못했습니다 — 예시로 보여 줍니다: ${err.message}`, { tone: "wait" });
       }
-    } else {
-      state.assets = DEMO_ASSETS.map((item) => ({ ...item, used: DEMO_USED.includes(`url:${item.url}`) })).filter(
-        (item) => !state.hideUsed || !item.used
-      );
     }
+    if (!items.length) {
+      items = DEMO_ASSETS.map((a) => ({ ...a, kind: "demo" }));
+    }
+    let usedKeys = new Set(DEMO_USED.slice());
+    if (state.online && state.project) {
+      try {
+        const used = await api(`/api/projects/${state.project.id}/assets/used`);
+        usedKeys = new Set((used.assets || []).map((item) => item.key));
+      } catch (err) {
+        /* 사용 기록을 못 읽어도 목록은 보여 준다 */
+      }
+    }
+    state.assetsLive = live;
+    state.assetsAll = items.map((item) => ({ ...item, used: usedKeys.has(assetKeyOf(item)) }));
+    state.assets = state.assetsAll.filter((item) => !state.hideUsed || !item.used);
     renderAssets();
   }
 
   function renderAssets() {
+    const all = state.assetsAll || [];
     const list = state.assets || [];
-    const usedCount = DEMO_ASSETS.filter((a) => DEMO_USED.includes(`url:${a.url}`)).length;
-    const total = state.assetCounts ? state.assetCounts.candidates : DEMO_ASSETS.length;
-    const used = state.assetCounts ? state.assetCounts.used : usedCount;
-    els.assetCounts.textContent = `후보 ${total} · 새 소재 ${Math.max(0, total - used)} · 사용 ${used}`;
+    const used = all.filter((a) => a.used).length;
+    els.assetCounts.textContent = `후보 ${all.length} · 새 소재 ${Math.max(0, all.length - used)} · 사용 ${used}${
+      state.assetsLive ? "" : " · 예시"
+    }`;
     els.swHideUsed.setAttribute("aria-checked", String(state.hideUsed));
     els.assetGrid.innerHTML = list
-      .map(
-        (a, i) => `<div class="asset-card" data-used="${String(Boolean(a.used))}">
+      .map((a, i) => {
+        const kind = a.kind || "demo";
+        const src = assetSrc(a);
+        const thumb =
+          kind === "image" && src
+            ? `<img class="asset-img" src="${esc(src)}" alt="${esc(a.label)}" loading="lazy">`
+            : kind === "video" && src
+              ? `<video class="asset-img" src="${esc(src)}" muted playsinline preload="metadata"></video>`
+              : "";
+        return `<div class="asset-card" data-used="${String(Boolean(a.used))}">
           <div class="asset-thumb" style="--art:linear-gradient(140deg, ${esc(a.tone || "#3a2c25")}, #191410)">
+            ${thumb}
             <span>${esc(a.source || "asset")}</span>
             ${a.used ? '<span class="asset-used-badge">사용됨</span>' : ""}
           </div>
           <div class="asset-info">
             <b>${esc(a.label || a.url)}</b>
-            <small>${esc(String(a.url || "").replace("https://media.example.com/", ""))}</small>
+            <small>${esc(String(a.path || a.url || "").replace("https://media.example.com/", ""))}</small>
             <div class="asset-actions">
               <button class="btn btn--sm btn--quiet" type="button" data-act="preview" data-index="${i}">미리보기</button>
-              <button class="btn btn--sm" type="button" data-act="use" data-index="${i}" ${a.used ? "disabled" : ""}>${a.used ? "썼음" : "쓰기"}</button>
+              <button class="btn btn--sm" type="button" data-act="use" data-index="${i}">${a.used ? "다시 쓰기" : "쓰기"}</button>
             </div>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
     if (!list.length) {
-      els.assetGrid.innerHTML = `<div class="empty"><b>새 소재가 없습니다</b><p>‘이미 쓴 소재 숨기기’를 끄면 사용한 소재도 보입니다.</p></div>`;
+      els.assetGrid.innerHTML = `<div class="empty"><b>새 소재가 없습니다</b><p>${
+        state.assetsLive
+          ? "‘소재 올리기’로 영상·사진을 올리거나, ‘이미 쓴 소재 숨기기’를 끄면 사용한 소재도 보입니다."
+          : "서버에 연결하면 편의 assets/ 폴더 소재를 보여 줍니다."
+      }</p></div>`;
     }
+  }
+
+  /* 소재를 고른 컷의 scenes[].asset 에 붙이고 대본에 저장한다. */
+  async function applyAssetToScene(asset) {
+    if (!state.project) {
+      toast("편을 먼저 열어 주세요.", { tone: "wait" });
+      return;
+    }
+    if (!asset || asset.kind === "demo") {
+      toast("예시 소재는 실제 파일이 없어 렌더에 쓰지 않습니다 — ‘소재 올리기’로 영상·사진을 올려 주세요.", { tone: "wait" });
+      return;
+    }
+    const scene = sceneById(state.selectedSceneId) || state.scenes[0];
+    if (!scene) {
+      toast("소재를 붙일 컷이 없습니다.", { tone: "wait" });
+      return;
+    }
+    // 렌더러(clip_kenburns 등)가 바로 읽을 수 있게 실제 파일 경로를 넣는다.
+    const value = asset.asset_path || asset.path || asset.url;
+    if (!scene.asset || typeof scene.asset !== "object") scene.asset = {};
+    scene.asset[state.lang] = value;
+    if (state.online) {
+      try {
+        const data = await api(`/api/projects/${state.project.id}/scenes/${encodeURIComponent(scene.id)}`, {
+          method: "PUT",
+          body: { asset: { [state.lang]: value } },
+        });
+        if (data && data.project) state.project = data.project;
+        if (data && data.scene) scene.asset = data.scene.asset || scene.asset;
+        setSaved("저장됨", "ok");
+      } catch (err) {
+        setSaved("저장 실패", "wait");
+        toast(`소재 연결 저장 실패: ${err.message}`, { tone: "danger" });
+        return;
+      }
+    }
+    await markAssetUsed(asset);
+    toast(`${scene.id} 컷에 ‘${asset.label}’ 소재를 붙였습니다.`, { tone: "ok" });
+    refreshPreview();
   }
 
   async function markAssetUsed(asset) {
     if (!state.project) return;
-    if (state.online) {
+    if (state.online && asset.kind !== "demo") {
       try {
+        const ref = asset.path ? { path: asset.path, label: asset.label } : { url: asset.url, label: asset.label };
         await api(`/api/projects/${state.project.id}/assets/used`, {
           method: "POST",
-          body: { assets: [{ url: asset.url, label: asset.label }], source: asset.source, scene_id: state.selectedSceneId },
+          body: { assets: [ref], source: asset.source, scene_id: state.selectedSceneId },
         });
-        toast("소재를 사용 목록에 기록했습니다.", { tone: "ok" });
       } catch (err) {
-        toast(`기록 실패: ${err.message}`, { tone: "danger" });
+        toast(`사용 기록 실패: ${err.message}`, { tone: "danger" });
         return;
       }
     } else if (!DEMO_USED.includes(`url:${asset.url}`)) {
       DEMO_USED.push(`url:${asset.url}`);
-      toast("데모 · 메모리에 기록했습니다.", { tone: "wait" });
     }
+    await loadAssets();
+  }
+
+  /* 파일 고르기 -> 편의 assets/ 폴더로 업로드(본문 = 파일 바이트, multipart 불필요) */
+  async function uploadAssets(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    if (!state.online || !state.project) {
+      toast("데모 모드에서는 올릴 수 없습니다 — 서버에 연결하면 편의 assets/ 폴더에 저장됩니다.", { tone: "wait" });
+      return;
+    }
+    setSaved("소재 올리는 중…", "info");
+    let uploaded = 0;
+    for (const file of list) {
+      try {
+        const res = await fetch(`${state.apiBase}/api/projects/${state.project.id}/assets/${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+          body: file,
+        });
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const data = await res.json();
+            detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+          } catch (err) {
+            /* 본문이 JSON 이 아니면 상태 코드만 */
+          }
+          toast(`${file.name}: ${detail}`, { tone: "danger" });
+          continue;
+        }
+        uploaded += 1;
+      } catch (err) {
+        toast(`${file.name}: ${err.message}`, { tone: "danger" });
+      }
+    }
+    setSaved(uploaded ? "저장됨" : "저장 실패", uploaded ? "ok" : "wait");
+    if (uploaded) toast(`소재 ${uploaded}개를 편의 assets/ 폴더에 올렸습니다.`, { tone: "ok" });
     await loadAssets();
   }
 
@@ -2209,8 +2325,20 @@
       if (!btn) return;
       const asset = (state.assets || [])[Number(btn.dataset.index)];
       if (!asset) return;
-      if (btn.dataset.act === "use") markAssetUsed(asset);
-      if (btn.dataset.act === "preview") toast(`미리보기 자리 — ${asset.label}`);
+      if (btn.dataset.act === "use") applyAssetToScene(asset);
+      if (btn.dataset.act === "preview") {
+        const src = assetSrc(asset);
+        if (src && asset.kind !== "demo") {
+          window.open(src, "_blank", "noopener");
+        } else {
+          toast(`미리보기: ${asset.label} — 예시 소재는 실제 파일이 없습니다.`, { tone: "wait" });
+        }
+      }
+    });
+    els.assetUpload.addEventListener("change", async () => {
+      const files = els.assetUpload.files;
+      await uploadAssets(files);
+      els.assetUpload.value = "";
     });
 
     /* ③ */

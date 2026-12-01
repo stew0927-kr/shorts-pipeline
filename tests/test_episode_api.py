@@ -639,3 +639,79 @@ def test_render_uses_edited_sentences_end_to_end(client: TestClient, tmp_path: P
     assert "밤이 내려왔습니다" not in subtitle  # 옛 문장은 렌더에 들어가지 않는다
     # 없는 씬 id 는 조용히 버리지 않고 경고로 남긴다
     assert any("scene_99" in warning for warning in job["warnings"])
+
+
+# ---------------------------------------------------------------------------
+# ② 소재 파일 — 업로드·목록·미리보기·씬 asset 연결 (P0-2)
+# ---------------------------------------------------------------------------
+def test_asset_upload_list_and_serve(client: TestClient) -> None:
+    _create(client)
+    empty = client.get("/api/projects/promo-demo/assets").json()
+    assert empty["count"] == 0 and empty["assets"] == []
+
+    response = client.post(
+        "/api/projects/promo-demo/assets/product%20clip.mp4",
+        content=b"\x00\x00\x00\x18ftypmp42",
+        headers={"Content-Type": "video/mp4"},
+    )
+    assert response.status_code == 201, response.text
+    entry = response.json()["asset"]
+    assert entry["name"] == "product-clip.mp4"  # 경로 문자·공백은 정리된다
+    assert entry["kind"] == "video"
+    assert entry["path"] == "assets/product-clip.mp4"
+    assert Path(entry["asset_path"]).is_file()
+
+    listing = client.get("/api/projects/promo-demo/assets").json()
+    assert listing["count"] == 1 and listing["assets"][0]["name"] == "product-clip.mp4"
+
+    # 미리보기: 목록의 url 그대로 파일 내용을 받는다
+    served = client.get(entry["url"])
+    assert served.status_code == 200 and served.content == b"\x00\x00\x00\x18ftypmp42"
+
+    # 같은 이름을 다시 올리면 덮어쓰지 않고 -2 를 붙인다
+    again = client.post("/api/projects/promo-demo/assets/product%20clip.mp4", content=b"second")
+    assert again.status_code == 201 and again.json()["asset"]["name"] == "product-clip-2.mp4"
+
+
+def test_asset_upload_rejects_bad_input(client: TestClient) -> None:
+    _create(client)
+    assert client.post("/api/projects/promo-demo/assets/run.exe", content=b"zz").status_code == 400
+    assert client.post("/api/projects/promo-demo/assets/empty.mp4", content=b"").status_code == 400
+    assert client.post("/api/projects/nope/assets/x.mp4", content=b"zz").status_code == 404
+    # assets/ 밖으로 나가는 경로는 거부한다
+    traversal = client.get("/api/projects/promo-demo/assets/file", params={"path": "../../story.json"})
+    assert traversal.status_code == 400
+
+
+def test_scene_asset_is_saved_for_the_renderer(client: TestClient, store: ProjectStore, tmp_path: Path) -> None:
+    """②에서 고른 소재가 scenes[].asset 에 저장되고, 렌더러(clip_kenburns)가 그 파일을 찾는다."""
+    from src.models import RenderRequest, StoryScript
+    from src.profile import load_profile
+    from src.providers.renderer.clip_kenburns_provider import ClipKenburnsRenderer
+
+    _create(client)
+    upload = client.post(
+        "/api/projects/promo-demo/assets/shot.png",
+        content=b"\x89PNG\r\n\x1a\n" + b"\x00" * 16,
+        headers={"Content-Type": "image/png"},
+    )
+    assert upload.status_code == 201, upload.text
+    entry = upload.json()["asset"]
+    assert entry["kind"] == "image"
+
+    response = client.put(
+        "/api/projects/promo-demo/scenes/scene_01",
+        json={"asset": {"ko": entry["asset_path"]}},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["scene"]["asset"]["ko"] == entry["asset_path"]
+
+    # 렌더가 읽는 계약(StoryScript)과 렌더러의 소재 탐색까지 이어진다.
+    script = StoryScript.from_json(store.story_path("promo-demo"))
+    scene = script.scene("scene_01")
+    assert scene.asset_for("ko") == entry["asset_path"]
+    request = RenderRequest.from_profile(
+        scene, "ko", 3.0, tmp_path / "out", load_profile("product_promo")
+    )
+    renderer = ClipKenburnsRenderer({"fallback": "none"})
+    assert renderer.source_for(request) == Path(entry["asset_path"])

@@ -260,6 +260,9 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `POST /api/projects/{id}/assets/filter` | `{assets: [...]}` | `{fresh[], used[], counts}` | 기록은 바꾸지 않음 |
 | `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인. 장면 길이는 렌더와 같은 식 `max(head+발화+tail, 힌트)` 이라 `total_duration_s` 가 mp4 길이와 같다 |
 | `POST /api/projects/{id}/hook-chips` | `{topic?, tone?, profile?, lang?, count?, candidates?}` | `HookChipResult.to_dict()` + `project_id` | `candidates` 가 있으면 그것을 앞에 쓰고 모자라면 규칙으로 채움 |
+| `GET /api/projects/{id}/assets` | `dir?=` | `{assets[], count}` | 편의 `assets/` 폴더를 훑는다. 항목마다 `asset_path`(렌더용 절대 경로)·`path`(프로젝트 상대)·`url`(미리보기)·`kind` |
+| `POST /api/projects/{id}/assets/{name}` | 본문 = 파일 바이트 | `{asset}` (201) | 이미지/영상/오디오만(최대 256MB), 이름은 정리하고 중복이면 `-2` |
+| `GET /api/projects/{id}/assets/file` | `path=` | 파일 내용 | 미리보기 서빙. `assets/` 밖 경로는 400 |
 | `GET /api/profiles` | — | `{profiles[], count, default, planner_tones[]}` | 프로필 YAML 만 읽음(키·네트워크 없음) |
 | `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?, sentences?, sentences_lang?}` | `{job_id, status, poll_url}` (202) | `profile` 생략 시 편 프로필(`episode.profile`) → 없으면 `default`. `sentences`(씬 id → 문장들)는 `sentences_lang`(기본: 대본 기본 언어)의 대본 문장 대신 그 문장으로 합성·자막한다. 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
 
