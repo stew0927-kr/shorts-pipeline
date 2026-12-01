@@ -243,13 +243,25 @@ def test_tts_sync_returns_timecodes_and_reuses_cache(client: TestClient, store: 
         "공원이 조용합니다.",
         "다음에 또 오겠습니다.",
     ]
-    assert body["sentences"][0]["start_s"] == 0.0
+    # 문장은 장면 시작 + 프로필 head 패딩에서 시작한다(렌더가 발화 전에 두는 여백).
+    assert body["head_padding_s"] == pytest.approx(0.3)  # myth_papercraft
+    assert body["tail_padding_s"] == pytest.approx(0.65)
+    assert body["scenes"][0]["head_padding_s"] == pytest.approx(0.3)
+    assert body["sentences"][0]["start_s"] == pytest.approx(body["head_padding_s"])
     assert body["sentences"][0]["end_s"] == body["sentences"][1]["start_s"]
     assert body["scene_count"] == 2 and body["episode_step"] == 3
+
+    # 장면 길이는 head + 발화 + tail (힌트가 더 길면 힌트) — 렌더와 같은 식이다
+    scene_one = body["scenes"][0]
+    assert scene_one["render_duration_s"] == pytest.approx(
+        round(scene_one["duration_s"] + 0.3 + 0.65, 3), abs=0.002
+    )
+    assert scene_one["end_s"] == pytest.approx(scene_one["start_s"] + scene_one["render_duration_s"])
 
     # 둘째 장면의 duration_hint_s(6초)가 장면 길이/전체 길이에 반영된다
     scene_two = body["scenes"][1]
     assert scene_two["hint_duration_s"] == 6 and scene_two["effective_duration_s"] == 6
+    assert scene_two["render_duration_s"] == 6
     assert body["total_duration_s"] == pytest.approx(scene_two["end_s"] - body["scenes"][0]["start_s"])
 
     second = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()
@@ -288,7 +300,11 @@ def test_tts_sync_respects_overrides(client: TestClient) -> None:
     body = response.json()
     assert body["lang"] == "en"
     assert [item["text"] for item in body["scenes"][1]["sentences"]] == ["직접 나눈 첫 문장.", "직접 나눈 둘째 문장."]
-    assert body["scenes"][1]["start_s"] == pytest.approx(max(1.0, body["scenes"][0]["duration_s"]))
+    # 앞 장면의 렌더 길이(패딩 포함)만큼 뒤로 밀린다
+    assert body["scenes"][0]["render_duration_s"] == pytest.approx(
+        max(1.0, body["scenes"][0]["duration_s"] + body["head_padding_s"] + body["tail_padding_s"]), abs=0.002
+    )
+    assert body["scenes"][1]["start_s"] == pytest.approx(body["scenes"][0]["end_s"])
 
 
 def test_tts_sync_warns_about_unknown_scene_ids(client: TestClient) -> None:
@@ -485,3 +501,52 @@ def test_pipeline_render_loads_the_resolved_profile(client: TestClient, store: P
         time.sleep(0.1)
     assert job["status"] == "failed", job
     assert "no-such-profile" in (job["error"] or "")
+
+
+# ---------------------------------------------------------------------------
+# tts-sync 타임라인이 실제 렌더 길이와 같은가 (P0-5)
+# ---------------------------------------------------------------------------
+def test_tts_sync_total_duration_matches_render(client: TestClient) -> None:
+    """같은 편에서 tts-sync 총 길이와 실제 렌더(dry_run) 총 길이가 같아야 한다.
+
+    한 문장으로 된 장면만 쓰면 silent 의 문단/문장 길이가 같아져 **패딩 차이만** 남는다
+    (감사 때는 2씬에서 0.75s 짧았다).
+    """
+    import time
+
+    response = client.post(
+        "/api/projects",
+        json={
+            "id": "padding-parity",
+            "title": "패딩 일치",
+            "scenes": [
+                {"narration": "첫 장면"},
+                {"narration": "둘째 장면이 조금 더 길다", "duration_hint_s": 6},
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    sync = client.post("/api/projects/padding-parity/tts-sync", json={"inner": "silent"})
+    assert sync.status_code == 200, sync.text
+    timeline = sync.json()
+
+    render = client.post(
+        "/api/projects/padding-parity/render",
+        json={"mode": "pipeline", "langs": ["ko"], "dry_run": True},
+    )
+    assert render.status_code == 202, render.text
+    job = {}
+    for _ in range(80):
+        job = client.get(f"/api/jobs/{render.json()['job_id']}").json()
+        if job["status"] in {"succeeded", "failed", "unavailable"}:
+            break
+        time.sleep(0.1)
+    assert job["status"] == "succeeded", job
+
+    rendered = job["outputs"][0]["duration_s"]
+    assert timeline["total_duration_s"] == pytest.approx(rendered, abs=0.005)
+    # 두 번째 장면은 힌트(6초)가 이긴다 — 두 경로 모두.
+    assert timeline["scenes"][1]["render_duration_s"] == pytest.approx(6.0)
+    # 컷 총 길이(④)도 같은 값이다.
+    assert timeline["scenes"][-1]["end_s"] == pytest.approx(timeline["total_duration_s"])

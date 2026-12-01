@@ -175,6 +175,9 @@ def sync_project(
             speed=speed,
             force=force,
             profile=profile_id,
+            # 렌더(pipeline.build_language)와 같은 패딩을 넣어야 타임코드가 실제 mp4 길이와 맞는다.
+            head_padding_s=float(getattr(loaded.audio, "head_padding_s", 0.0) or 0.0),
+            tail_padding_s=float(getattr(loaded.audio, "tail_padding_s", 0.0) or 0.0),
         )
     except TTSError as exc:
         raise EngineUnavailable(f"TTS 합성에 실패했습니다({engine}): {exc}", engine=engine) from exc

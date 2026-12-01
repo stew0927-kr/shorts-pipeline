@@ -407,18 +407,25 @@ class CachedSentenceTTSProvider(TTSProvider):
         force: bool | None = None,
         profile: str = "",
         splitter=None,
+        head_padding_s: float = 0.0,
+        tail_padding_s: float = 0.0,
     ) -> TTSSyncResult:
         """장면 목록 -> 전체 타임코드(``TTSSyncResult``).
 
         * 문장은 ``SceneText.sentences`` 가 있으면 그것을, 없으면 ``splitter``(기본 문장 분리)를 쓴다.
-        * 장면 길이는 ``max(문장 합, duration_hint_s)`` 이고, 힌트가 길면 다음 장면이 그만큼 밀린다
-          (파이프라인의 ``duration = max(head+narration+tail, hint)`` 와 같은 규칙).
+        * 장면 길이는 ``max(head + 문장 합 + tail, duration_hint_s)`` — 파이프라인의
+          ``duration = max(head+narration+tail, hint)`` 와 **같은 식**이다. 그래서 타임코드표·
+          컷 길이·프리뷰 총 길이가 실제 mp4 길이와 맞는다(프로필의 ``audio.head_padding_s``·
+          ``audio.tail_padding_s`` 를 그대로 넘긴다).
+        * 문장 시작은 ``장면 시작 + head`` 부터다(렌더가 발화 전에 두는 여백과 같은 자리).
         * 캐시 키가 같으면 오디오를 다시 만들지 않는다 — 네트워크/API 키 없이도 동작한다.
         """
         split = splitter or split_sentences
         lang = normalize_lang(lang) or "ko"
         resolved_voice = self.resolve_voice(lang, voice)
         resolved_speed = self.resolve_speed(speed)
+        head = max(0.0, float(head_padding_s or 0.0))
+        tail = max(0.0, float(tail_padding_s or 0.0))
         out_dir = Path(out_dir)
         warnings: list[str] = []
         scene_timings: list[SceneTiming] = []
@@ -442,9 +449,11 @@ class CachedSentenceTTSProvider(TTSProvider):
             )
             sentence_index += len(timings)
             scene_start = cursor
-            scene_duration = round(sum(item.duration_s for item in timings), 3)
+            narration = round(sum(item.duration_s for item in timings), 3)
             hint = float(scene.hint_duration_s) if scene.hint_duration_s else None
-            scene_end = round(scene_start + max(scene_duration, hint or 0.0), 3)
+            render_duration = round(max(head + narration + tail, hint or 0.0), 3)
+            scene_end = round(scene_start + render_duration, 3)
+            first_voice_start = round(scene_start + head, 3)
             scene_timings.append(
                 SceneTiming(
                     scene_id=scene.scene_id,
@@ -452,9 +461,11 @@ class CachedSentenceTTSProvider(TTSProvider):
                     text=scene.text,
                     start_s=round(scene_start, 3),
                     end_s=scene_end,
-                    duration_s=scene_duration,
+                    duration_s=narration,
                     hint_duration_s=hint,
-                    sentences=[item.shifted(scene_start) for item in timings],
+                    head_padding_s=head,
+                    tail_padding_s=tail,
+                    sentences=[item.shifted(first_voice_start) for item in timings],
                 )
             )
             cursor = scene_end
@@ -468,6 +479,8 @@ class CachedSentenceTTSProvider(TTSProvider):
             inner_provider=self.inner_name,
             voice=resolved_voice,
             speed=resolved_speed,
+            head_padding_s=head,
+            tail_padding_s=tail,
             cache_dir=self.cache_dir,
             warnings=warnings,
             meta={"engine": self.inner_name, "cache_index": str(self.index_path)},

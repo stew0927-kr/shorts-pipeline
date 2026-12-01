@@ -60,6 +60,7 @@
       languages: ["en", "ko"],
       size: [1080, 1920],
       layout: { top_title_lines: 2, subtitle_y: 0.82, blur_original_subtitles: false },
+      audio: { head_padding_s: 0.3, tail_padding_s: 0.65 },
     },
     {
       id: "product_promo",
@@ -74,6 +75,7 @@
       languages: ["en", "ko"],
       size: [1080, 1920],
       layout: { top_title_lines: 2, subtitle_y: 0.46, blur_original_subtitles: true },
+      audio: { head_padding_s: 0.15, tail_padding_s: 0.35 },
     },
     {
       id: "default",
@@ -88,6 +90,7 @@
       languages: ["en", "ko"],
       size: [1080, 1920],
       layout: { top_title_lines: 2, subtitle_y: 0.82, blur_original_subtitles: false },
+      audio: { head_padding_s: 0.25, tail_padding_s: 0.5 },
     },
   ];
 
@@ -1237,7 +1240,8 @@
     els.tTotal.textContent = fmtClock(timeline.total);
     const meta = state.ttsMeta;
     if (meta) {
-      els.ttsStats.textContent = `${meta.scene_count || state.scenes.length}씬 · ${meta.sentence_count || rows.length}문장 · 캐시 ${meta.cached_sentences || 0} · 새 합성 ${meta.synthesized_sentences || 0}${
+      const pads = audioPadding();
+      els.ttsStats.textContent = `${meta.scene_count || state.scenes.length}씬 · ${meta.sentence_count || rows.length}문장 · 캐시 ${meta.cached_sentences || 0} · 새 합성 ${meta.synthesized_sentences || 0} · 앞뒤 여백 ${pads.head.toFixed(2)}/${pads.tail.toFixed(2)}s${
         meta.inner === "silent" ? " · inner: silent(오프라인 길이)" : ""
       }`;
     } else {
@@ -1276,13 +1280,18 @@
     if (state.tts && Array.isArray(state.tts.scenes)) {
       state.tts.scenes.forEach((scene) => syncMap.set(scene.scene_id, scene));
     }
+    const pad = audioPadding();
     const items = [];
     const scenes = [];
     let cursor = 0;
     state.scenes.forEach((scene, sceneIndex) => {
       const start = cursor;
       const lines = linesFor(scene.id);
-      const syncScene = syncMap.get(scene.id);
+      const syncScene = syncMap.get(scene.id) || null;
+      // 장면마다 head/tail 패딩 — 서버가 준 값(렌더와 같은 식) > 프로필 값
+      const head = syncScene && syncScene.head_padding_s != null ? Number(syncScene.head_padding_s) : pad.head;
+      const tail = syncScene && syncScene.tail_padding_s != null ? Number(syncScene.tail_padding_s) : pad.tail;
+      let lineCursor = start + head;
       lines.forEach((line, i) => {
         const synced = syncScene && syncScene.sentences ? syncScene.sentences[i] : null;
         let item;
@@ -1298,18 +1307,34 @@
             cached: Boolean(synced.cached),
           };
         } else {
+          // 동기화 전에는 같은 규칙(장면 시작 + head 부터 발화)으로 어림한다.
           const dur = estimateDuration(line);
-          item = { sceneId: scene.id, sceneIndex, index: i, text: line, start: cursor, end: cursor + dur, dur, cached: null };
+          item = { sceneId: scene.id, sceneIndex, index: i, text: line, start: lineCursor, end: lineCursor + dur, dur, cached: null };
         }
         items.push(item);
-        cursor = Math.max(cursor, item.end);
+        lineCursor = Math.max(lineCursor, item.end);
       });
       const hint = Number(scene.duration_hint_s || 0);
-      const end = Math.max(cursor, start + hint);
-      scenes.push({ id: scene.id, index: sceneIndex, start, end, duration: end - start });
+      // 컷 길이 = head + 발화 + tail (힌트가 더 길면 힌트) — 실제 렌더와 같은 식
+      const renderDuration = syncScene && syncScene.render_duration_s != null
+        ? Math.max(Number(syncScene.render_duration_s), lineCursor - start)
+        : Math.max(lineCursor - start + tail, hint);
+      const end = start + renderDuration;
+      scenes.push({ id: scene.id, index: sceneIndex, start, end, duration: renderDuration, head, tail, hint });
       cursor = end;
     });
     return { items, scenes, total: cursor };
+  }
+
+  /* 장면 앞뒤 여백 — 서버(tts-sync) 값 > 프로필 값 > 기본값 순으로 고른다. */
+  function audioPadding() {
+    const tts = state.tts || {};
+    const profileAudio = (currentProfile() || {}).audio || {};
+    const headRaw = tts.head_padding_s != null ? tts.head_padding_s : profileAudio.head_padding_s;
+    const tailRaw = tts.tail_padding_s != null ? tts.tail_padding_s : profileAudio.tail_padding_s;
+    const head = Number(headRaw != null ? headRaw : 0.25);
+    const tail = Number(tailRaw != null ? tailRaw : 0.5);
+    return { head: Number.isFinite(head) ? Math.max(0, head) : 0, tail: Number.isFinite(tail) ? Math.max(0, tail) : 0 };
   }
 
   async function syncTts(opts) {
@@ -1381,37 +1406,44 @@
     if (state.tts && Array.isArray(state.tts.sentences)) {
       state.tts.sentences.forEach((item) => prev.set(item.text.trim(), true));
     }
+    const pad = audioPadding();
     const scenes = [];
     const sentences = [];
     let cursor = 0;
     state.scenes.forEach((scene, sceneIndex) => {
       const start = cursor;
+      let lineCursor = start + pad.head;
       const rows = linesFor(scene.id).map((text, i) => {
         const dur = Number(estimateDuration(text).toFixed(2));
         const cached = !force && prev.has(text.trim());
         const item = {
           index: i + 1,
           text,
-          start_s: Number(cursor.toFixed(2)),
-          end_s: Number((cursor + dur).toFixed(2)),
+          start_s: Number(lineCursor.toFixed(2)),
+          end_s: Number((lineCursor + dur).toFixed(2)),
           duration_s: dur,
           cached,
           scene_id: scene.id,
         };
-        cursor = item.end_s;
+        lineCursor = item.end_s;
         sentences.push(item);
         return item;
       });
-      const end = Math.max(cursor, start + Number(scene.duration_hint_s || 0));
-      cursor = Number(end.toFixed(2));
+      // 렌더와 같은 식: head + 발화 + tail, 힌트가 더 길면 힌트
+      const renderDuration = Number(Math.max(lineCursor - start + pad.tail, Number(scene.duration_hint_s || 0)).toFixed(2));
+      const end = Number((start + renderDuration).toFixed(2));
+      cursor = end;
       scenes.push({
         scene_id: scene.id,
         index: sceneIndex + 1,
         text: rows.map((r) => r.text).join(" "),
         start_s: start,
         end_s: end,
-        duration_s: Number((end - start).toFixed(2)),
-        effective_duration_s: Number((end - start).toFixed(2)),
+        duration_s: Number((lineCursor - start).toFixed(2)),
+        render_duration_s: renderDuration,
+        effective_duration_s: renderDuration,
+        head_padding_s: pad.head,
+        tail_padding_s: pad.tail,
         hint_duration_s: scene.duration_hint_s || null,
         cached_sentences: rows.filter((r) => r.cached).length,
         synthesized_sentences: rows.filter((r) => !r.cached).length,
@@ -1425,6 +1457,8 @@
       inner_provider: "demo",
       speed: (currentProfile() || {}).tts_default_speed || 1,
       total_duration_s: Number(cursor.toFixed(2)),
+      head_padding_s: pad.head,
+      tail_padding_s: pad.tail,
       sentence_count: sentences.length,
       cached_sentences: sentences.filter((s) => s.cached).length,
       synthesized_sentences: sentences.filter((s) => !s.cached).length,
