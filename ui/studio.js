@@ -1150,6 +1150,70 @@
     return payload;
   }
 
+  /* ── ③ 문장 편집 → 대본 저장(디바운스) ─────────────────────────────────
+     편집한 문장을 scenes[].narration 에 저장한다. 이래야 새로고침(또는 다른 기기)에서도 남고,
+     렌더도 사람이 나눈 문장을 그대로 쓴다(렌더 요청의 sentences·sentences_lang). */
+  const NARRATION_SAVE_DELAY_MS = 700;
+  let narrationTimer = null;
+  let narrationPending = null;
+
+  function sceneTextFromLines(sceneId) {
+    return (linesFor(sceneId) || [])
+      .map((line) => String(line || "").trim())
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function scheduleNarrationSave(sceneId) {
+    if (!state.project) return;
+    narrationPending = sceneId || state.selectedSceneId;
+    if (narrationTimer) clearTimeout(narrationTimer);
+    setSaved("저장 중…", "info");
+    narrationTimer = setTimeout(() => {
+      narrationTimer = null;
+      flushNarrationSave();
+    }, NARRATION_SAVE_DELAY_MS);
+  }
+
+  async function flushNarrationSave() {
+    if (narrationTimer) {
+      clearTimeout(narrationTimer);
+      narrationTimer = null;
+    }
+    const sceneId = narrationPending;
+    narrationPending = null;
+    if (!sceneId || !state.project) return null;
+    const scene = sceneById(sceneId);
+    if (!scene) return null;
+    const text = sceneTextFromLines(sceneId);
+    if (!text) {
+      // 빈 씬 문장은 대본 규격상 저장할 수 없다(서버가 400). 적어도 상태를 숨기지 않는다.
+      setSaved("저장 실패 · 빈 문장", "wait");
+      return null;
+    }
+    if (state.online) {
+      try {
+        // 씬 하나만 보내 다른 씬의 동시 편집을 덮지 않는다(서버가 언어 단위로 병합).
+        const data = await api(`/api/projects/${state.project.id}/scenes/${encodeURIComponent(sceneId)}`, {
+          method: "PUT",
+          body: { narration: { [state.lang]: text } },
+        });
+        if (data && data.project) state.project = data.project;
+        if (data && data.scene) scene.narration = data.scene.narration;
+        setSaved("저장됨", "ok");
+        return data;
+      } catch (err) {
+        setSaved("저장 실패", "wait");
+        toast(`대본 저장 실패: ${err.message}`, { tone: "danger" });
+        return null;
+      }
+    }
+    if (!scene.narration || typeof scene.narration !== "object") scene.narration = {};
+    scene.narration[state.lang] = text;
+    setSaved("데모 · 메모리에 저장", "wait");
+    return scene;
+  }
+
   function renderHooks() {
     if (!state.hooks.length) {
       els.hookRow.innerHTML = `<div class="empty" style="grid-column:1/-1">${icon("spark")}<div><b>후킹 후보를 아직 만들지 않았습니다</b><p>오른쪽 새로고침으로 주제에서 3개를 만듭니다.</p></div></div>`;
@@ -1231,6 +1295,7 @@
     renderLines();
     renderHooks();
     refreshPreview();
+    scheduleNarrationSave(id);  // 바뀐 첫 문장도 대본에 저장한다
   }
 
   function renderTiming() {
@@ -1343,6 +1408,7 @@
       toast("편을 먼저 열어 주세요.", { tone: "wait" });
       return;
     }
+    await flushNarrationSave();  // 편집한 문장을 먼저 대본에 남긴다
     const payload = { sentences: sentencesPayload(), lang: state.lang, force: Boolean(o.force) };
     els.btnSync.disabled = true;
     els.btnResynth.disabled = true;
@@ -1507,6 +1573,7 @@
       toast("편을 먼저 열어 주세요.", { tone: "wait" });
       return;
     }
+    await flushNarrationSave();  // 렌더에 쓰일 문장을 먼저 저장한다
     const dryRun = target === "export" ? els.swDryRun.getAttribute("aria-checked") === "true" : state.renderMode === "dry_run";
     const payload = {
       profile: state.episode.profile,
@@ -1519,6 +1586,9 @@
       // 3단계 프리뷰에서 끌어 옮긴 자막 위치·원어 자막 블러를 실제 렌더에 넘기고 서버에도 저장한다.
       subtitle_y: Number(state.subtitleY),
       blur_original_subtitles: Boolean(state.blur),
+      // 사람이 나눈 문장 — 대본 narration 대신 이 문장으로 합성·자막한다(있는 언어에만 적용).
+      sentences: sentencesPayload(),
+      sentences_lang: state.lang,
     };
     if (state.blurBox) payload.blur_box = state.blurBox;
     const button = target === "export" ? els.btnExport : els.btnRender;
@@ -2151,6 +2221,7 @@
       applyHook(Number(chip.dataset.index));
     });
     els.sceneSelect.addEventListener("change", () => {
+      if (narrationPending) flushNarrationSave();
       state.selectedSceneId = els.sceneSelect.value;
       renderScript();
       const target = buildTimeline().items.find((row) => row.sceneId === state.selectedSceneId);
@@ -2169,6 +2240,12 @@
       const chars = lines.join("").replace(/\s+/g, "").length;
       els.lineChars.textContent = `${chars}자 · ${lines.length}문장`;
       updateResynthCount();
+      // 디바운스 자동 저장 — 새로고침해도 편집이 남고, 렌더도 이 문장을 쓴다.
+      scheduleNarrationSave(state.selectedSceneId);
+    });
+    els.lineList.addEventListener("change", () => {
+      // 입력창을 벗어나면(또는 Enter) 기다리지 않고 바로 저장한다.
+      if (narrationPending) flushNarrationSave();
     });
     els.lineList.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -2207,7 +2284,8 @@
         }
         const removed = lines.splice(index, 1)[0];
         renderLines();
-        toast("문장을 지웠습니다.", { tone: "info", action: { label: "되돌리기", run: () => { lines.splice(index, 0, removed); renderLines(); } } });
+        scheduleNarrationSave(state.selectedSceneId);
+        toast("문장을 지웠습니다.", { tone: "info", action: { label: "되돌리기", run: () => { lines.splice(index, 0, removed); renderLines(); scheduleNarrationSave(state.selectedSceneId); } } });
       }
       if (btn.dataset.act === "play") {
         const target = buildTimeline().items.filter((row) => row.sceneId === state.selectedSceneId)[index];

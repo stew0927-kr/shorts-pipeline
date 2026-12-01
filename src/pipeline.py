@@ -14,7 +14,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 from .composer import Composer, create_composer
 from .models import (
@@ -66,6 +66,8 @@ class BuildOptions:
     log: Callable[[str], None] = print
     voice_overrides: dict[str, str] = field(default_factory=dict)
     layout: SubtitleLayout | None = None  #: 화면 배치 override(없으면 대본 저장값 > 프로필)
+    #: 사람이 나눈 문장(언어 -> 씬 id -> 합칠 텍스트). 있으면 대본 narration 대신 이 문장으로 합성·자막한다.
+    text_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -143,8 +145,9 @@ def build_language(
 
     plans: list[ScenePlan] = []
     offset = 0.0
+    overrides = _text_overrides_for(options, lang)
     for index, scene in enumerate(script.scenes):
-        text = script.text_for(scene, lang)
+        text = overrides.get(scene.id) or script.text_for(scene, lang)
         voice = options.voice_overrides.get(lang) or options.voice_overrides.get(lang_primary(lang))
         log(f"[{lang}] {index + 1}/{len(script.scenes)} 합성: {scene.id} ({len(text)}자)")
         if options.dry_run and hasattr(tts, "speak_seconds"):
@@ -296,6 +299,24 @@ def build(
             )
         )
     return results
+
+
+def _text_overrides_for(options: BuildOptions, lang: str) -> dict[str, str]:
+    """이 언어에 적용할 씬 텍스트 override(없으면 빈 dict).
+
+    키는 언어 코드(``ko``/``ko-kr``)이고, 정확한 코드 -> 주 언어 순으로 찾는다.
+    """
+    source = options.text_overrides or {}
+    if not source:
+        return {}
+    exact = source.get(lang)
+    if isinstance(exact, Mapping):
+        return {str(key): str(value) for key, value in exact.items() if str(value).strip()}
+    primary = lang_primary(lang)
+    for code, value in source.items():
+        if lang_primary(str(code)) == primary and isinstance(value, Mapping):
+            return {str(key): str(text) for key, text in value.items() if str(text).strip()}
+    return {}
 
 
 def _resolve_bgm(

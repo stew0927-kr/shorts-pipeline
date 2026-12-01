@@ -80,6 +80,24 @@ def project_profile(story: Mapping[str, Any] | None) -> str:
     return str(episode.get("profile") or "").strip()
 
 
+def _sentences_from(raw: Any) -> dict[str, list[str]] | None:
+    """요청의 ``sentences`` (씬 id -> 문장들) 를 정리한다. 빈 목록은 버리고, 없으면 ``None``."""
+    if not isinstance(raw, Mapping):
+        return None
+    cleaned: dict[str, list[str]] = {}
+    for key, value in raw.items():
+        if isinstance(value, str):
+            items: list[Any] = [value]
+        elif isinstance(value, (list, tuple)):
+            items = list(value)
+        else:
+            continue
+        texts = [str(item).strip() for item in items if str(item).strip()]
+        if texts:
+            cleaned[str(key)] = texts
+    return cleaned or None
+
+
 @dataclass
 class RenderOptions:
     """렌더 요청 옵션(대부분 파이프라인 build 옵션과 1:1).
@@ -96,6 +114,8 @@ class RenderOptions:
     bgm: str | None = None
     mode: str | None = None
     layout: dict[str, Any] | None = None  #: 자막 위치·원어 자막 블러(요청 override, 저장된다)
+    sentences: dict[str, list[str]] | None = None  #: 사람이 나눈 문장(씬 id -> 문장들), 렌더에 그대로 쓴다
+    sentences_lang: str | None = None  #: 위 문장의 언어(생략 시 대본 기본 언어)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -124,6 +144,8 @@ class RenderOptions:
             "blur_original_subtitles",
             "blur_original_subtitle",
             "blur_box",
+            "sentences",
+            "sentences_lang",
         }
         return cls(
             profile=str(payload.get("profile") or "").strip() or None,
@@ -134,6 +156,8 @@ class RenderOptions:
             bgm=str(payload["bgm"]) if payload.get("bgm") else None,
             mode=str(mode).lower() if mode else None,
             layout=render_layout_patch_from(payload),
+            sentences=_sentences_from(payload.get("sentences")),
+            sentences_lang=str(payload.get("sentences_lang") or "").strip() or None,
             extra={key: value for key, value in payload.items() if key not in known},
         )
 
@@ -171,6 +195,10 @@ class RenderOptions:
             data["mode"] = self.mode
         if self.layout:
             data["layout"] = dict(self.layout)
+        if self.sentences:
+            data["sentences"] = {key: list(value) for key, value in self.sentences.items()}
+        if self.sentences_lang:
+            data["sentences_lang"] = self.sentences_lang
         if self.extra:
             data["extra"] = dict(self.extra)
         return data
@@ -347,6 +375,13 @@ class RenderRunner:
         saved_layout = render_layout_from_meta(getattr(script, "meta", None))
 
         project_dir = story_path.parent
+        # 사람이 나눈 문장이 있으면 그 언어의 대본 문장 대신 그것으로 합성·자막한다.
+        text_overrides: dict[str, dict[str, str]] = {}
+        if options.sentences:
+            override_lang = (options.sentences_lang or script.default_lang or "ko").strip().lower()
+            text_overrides[override_lang] = {
+                scene_id: " ".join(items) for scene_id, items in options.sentences.items() if items
+            }
         build_options = BuildOptions(
             work_dir=project_dir / "build",
             out_dir=project_dir / "output",
@@ -356,10 +391,16 @@ class RenderRunner:
             bgm=Path(options.bgm) if options.bgm else None,
             log=self._log_hook(job_id),
             layout=SubtitleLayout.coerce(saved_layout) if saved_layout else None,
+            text_overrides=text_overrides,
         )
 
         outputs: list[dict[str, Any]] = []
         warnings: list[str] = list(script.validate())
+        if options.sentences:
+            known_scene_ids = {scene.id for scene in script.scenes}
+            for scene_id in options.sentences:
+                if scene_id not in known_scene_ids:
+                    warnings.append(f"씬 '{scene_id}' 는 대본에 없어 주입한 문장을 무시했습니다.")
         total = max(1, len(langs))
         for index, lang in enumerate(langs, start=1):
             self.registry.update(
