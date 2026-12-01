@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 8/9 · P2 0/8** — PR #9~#18 병합 · `225 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 0/8** — PR #9~#19 병합 · `227 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -127,7 +127,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: `docs/control-room-integration.md`, `docs/ui-ux-spec.md`
   - 완료 기준: MCP 도구 **6종**으로 표기, HTTP 표가 실제 엔드포인트 전부(당시 18개)를 담는다.
   - 검증: `grep -c "^| \`" docs/control-room-integration.md` + `python -m pytest tests/test_architecture_boundaries.py -q`
-- [ ] **P1-9** 3줄이 되는 문장이 "2줄 + 고아 1줄"로 갈라진다
+- [x] **P1-9** 3줄이 되는 문장이 "2줄 + 고아 1줄"로 갈라진다 — PR #19 · `c99241e`
   - 대상: `src/subtitles.py`(`_split_units`, `wrap_cue_text`)
   - 완료 기준: 줄 수를 균등 배분해 마지막 한 단어만 0.7초 노출되는 큐가 생기지 않는다(순수 함수 테스트 2개).
   - 검증: `python -m pytest tests/test_pipeline_smoke.py -q -k cue`
@@ -195,3 +195,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P1-2·P1-3 실제 렌더 경로 테스트 · 실패→막힘 | #16 | `10f0e4f` | 2026-12-02 | 216 passed |
 | P1-1 cached_sentence 단어 타임스탬프 유지 | #17 | `631d57e` | 2026-12-02 | 219 passed |
 | P1-4 TTS 재시도·실패 정리·tts_cache 상한 | #18 | `126edc3` | 2026-12-02 | 225 passed |
+| P1-9 자막 '2줄 + 고아 1줄' 균등 재분배 | #19 | `c99241e` | 2026-12-02 | 227 passed |
