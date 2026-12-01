@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 6/9 · P2 0/8** — PR #9~#16 병합 · `216 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 7/9 · P2 0/8** — PR #9~#17 병합 · `219 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -104,7 +104,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 
 ## P1 — 품질·안정성·자동화 효율 (9건)
 
-- [ ] **P1-1** `cached_sentence` TTS 가 단어 타임스탬프를 버린다
+- [x] **P1-1** `cached_sentence` TTS 가 단어 타임스탬프를 버린다 — PR #17 · `631d57e`
   - 대상: `src/providers/tts/cached_sentence_tts.py`, `src/models.py`(`SentenceTiming`)
   - 완료 기준: 캐시 경로에서도 `SentenceTiming.words` 가 채워져 자막이 글자 수 비례로 떨어지지 않는다(테스트 2개).
   - 검증: `python -m pytest tests/test_cached_sentence_tts.py -q -k words`
@@ -193,3 +193,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P1-6 문서 정정(도구 6종·엔드포인트 21개) | #14 | `a6c4c6d` | 2026-12-01 | 207 passed |
 | P0-4 동시 렌더 격리·취소·타임아웃·잡 영속화 | #15 | `c244f4a` | 2026-12-02 | 212 passed |
 | P1-2·P1-3 실제 렌더 경로 테스트 · 실패→막힘 | #16 | `10f0e4f` | 2026-12-02 | 216 passed |
+| P1-1 cached_sentence 단어 타임스탬프 유지 | #17 | `631d57e` | 2026-12-02 | 219 passed |
