@@ -265,6 +265,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `GET /api/projects/{id}/assets/file` | `path=` | 파일 내용 | 미리보기 서빙. `assets/` 밖 경로는 400 |
 | `GET /api/profiles` | — | `{profiles[], count, default, planner_tones[]}` | 프로필 YAML 만 읽음(키·네트워크 없음) |
 | `POST /api/projects/{id}/render` | `{profile?, langs?, dry_run?, stills_only?, bgm?, mode?, subtitle_y?, blur_original_subtitles?, blur_box?, layout?, sentences?, sentences_lang?}` | `{job_id, status, poll_url}` (202) | `profile` 생략 시 편 프로필(`episode.profile`) → 없으면 `default`. `sentences`(씬 id → 문장들)는 `sentences_lang`(기본: 대본 기본 언어)의 대본 문장 대신 그 문장으로 합성·자막한다. 자막 위치·블러는 `meta.control_room.render` 에 저장됨. 잘못된 값은 400 |
+| `DELETE /api/jobs/{job_id}` · `POST /api/jobs/{job_id}/cancel` | — | `{job_id, status, cancelled, cancel_requested, message, job}` | 대기 중이면 즉시 `cancelled`, 실행 중이면 `cancel_requested` 를 세우고 다음 장면 경계에서 `cancelled`. 끝난 잡은 그대로 돌려준다 |
+| `GET /api/jobs/{job_id}` · `GET /api/jobs?project_id=&limit=` | — | 잡 상태 / `{jobs[], count}` | 잡 상태는 `projects/{id}/jobs/{job_id}.json` 에도 남는다(재시작 후 이력 조회). 동시 렌더는 `SHORTS_RENDER_WORKERS`(기본 2)로 제한, 작업 폴더는 잡마다 `projects/{id}/build/{job_id}` |
 
 공통 규칙: 이 엔드포인트들은 **대본/소재를 저장하는 것 외에 부수 효과가 없다**. `tts-sync` 와
 `hook-chips` 는 계산만 하고, 실패해도 `story.json` 은 바뀌지 않는다. 파이프라인 패키지가 없는
@@ -334,6 +336,10 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `SHORTS_PROJECTS_DIR` | `src/server/store.py` | `<repo>/projects` |
 | `SHORTS_TTS_CACHE_DIR` | `cached_sentence_tts.py` | 프로젝트 폴더(`projects/{id}/tts_cache`) — 프로필 단독 렌더일 때만 이 값을 본다 |
 | `SHORTS_RENDER_MODE` | `src/server/jobs.py` | `auto` (`pipeline` / `mock` 로 고정 가능) |
+| `SHORTS_RENDER_WORKERS` | `src/server/jobs.py` | `2` (동시 렌더 수, 1~16) |
+| `SHORTS_KEEP_WORK` | `src/server/jobs.py` | `1` (0 이면 렌더 뒤 `build/{job_id}` 중간물 삭제) |
+| `SHORTS_AUTO_BLOCK` | `src/server/jobs.py` | `1` (렌더 실패 시 편 상태를 `blocked` 로 — P1-3) |
+| `SHORTS_PAPERCRAFT_TIMEOUT` | `papercraft_adapter.py` | `900`초(프로필 `renderer.options.capture_timeout_s` 가 우선) |
 | `SHORTS_API_BASE_URL` | `src/mcp_bridge/tools.py` | 없으면 로컬 저장소 직접 사용 |
 | `SHORTS_CORS_ALLOW_ORIGINS` | `src/server/app.py` | `*`(로컬 전용) |
 

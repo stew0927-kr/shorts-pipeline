@@ -417,6 +417,41 @@ def test_papercraft_without_home_reports_reason_and_falls_back() -> None:
     assert adapter.contract()["fallback"] == "simple_card"
 
 
+def test_papercraft_capture_times_out_and_falls_back(tmp_path: Path) -> None:
+    """capture 가 멈추면 잡 스레드가 영원히 기다리지 않고 timeout 후 폴백한다(P0-4)."""
+    home = tmp_path / "pc"
+    (home / "scripts").mkdir(parents=True)
+    (home / "scripts" / "capture.py").write_text(
+        "import time\ntime.sleep(30)\n", encoding="utf-8"
+    )
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "index.html").write_text("<html></html>", encoding="utf-8")
+    adapter = PapercraftAdapter(
+        {
+            "papercraft_home": str(home),
+            "project": str(project),
+            "capture_timeout_s": 0.3,
+            "fallback": "simple_card",
+        }
+    )
+    assert adapter.contract()["timeout_s"] == pytest.approx(0.3)
+    ok, _ = adapter.available()
+    assert ok is True
+
+    profile = tiny(load_profile("myth_papercraft"))
+    script = StoryScript.from_dict({"title": "t", "scenes": [{"narration": "장면"}]})
+    request = RenderRequest.from_profile(script.scenes[0], "ko", 1.0, tmp_path / "out", profile)
+    started = __import__("time").monotonic()
+    render = adapter.render(request)
+    elapsed = __import__("time").monotonic() - started
+    assert elapsed < 10, "timeout 이 걸리지 않고 기다렸습니다"
+    assert render.renderer == "simple_card"
+    assert render.requested_renderer == "papercraft"
+    assert "시간 초과" in (render.fallback_reason or "")
+
+
+
 # ---------------------------------------------------------------------------
 # API: 렌더 요청의 자막 위치·블러가 저장되고 다음 렌더의 기본값이 되는가
 # ---------------------------------------------------------------------------

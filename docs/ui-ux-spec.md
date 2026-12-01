@@ -291,7 +291,7 @@
 | 씬 추가·삭제·순서 | `PUT /api/projects/{projectId}` `{ "scenes": [...] }` |
 | 컷 다시 뽑기 | `PUT .../scenes/{sceneId}` 후 `POST /api/projects/{projectId}/render` `{ "stills_only": true, "profile": "myth_papercraft" }` → `job_id` |
 | MP4 내보내기 | `POST /api/projects/{projectId}/render` `{ "langs": ["ko","en"], "profile": "myth_papercraft" }` → `job_id`, `poll_url` |
-| 진행률·단계 | `GET /api/jobs/{job_id}` 1.5초 폴링 → `status`(`queued/running/succeeded/failed/unavailable`), `progress`, `message`, `outputs[]` |
+| 진행률·단계 | `GET /api/jobs/{job_id}` 1.5초 폴링 → `status`(`queued/running/succeeded/failed/unavailable/cancelled`), `progress`, `message`, `outputs[]`. 취소는 `DELETE /api/jobs/{job_id}` |
 | BGM 비율 | `PUT /api/projects/{projectId}`의 `bgm` 또는 렌더 본문 `bgm` |
 | 상단 상태 칩 | `GET /api/health`(5~10초) + `GET /api/meta`(`pipeline_available`) |
 | “자동 저장됨” | 응답의 `updated_at` |

@@ -92,6 +92,11 @@ class PapercraftAdapter(VisualRenderer):
         self.extra_args: list[str] = list(self.options.get("extra_args") or [])
         self.fallback_name = str(self.options.get("fallback", "simple_card") or "")
         self.keep_project = bool(self.options.get("keep_project", False))
+        # capture 는 Playwright/Chromium 을 돌린다. 멈추면 잡 스레드가 영원히 기다리지 않도록
+        # timeout 을 둔다(프로필 renderer.options.capture_timeout_s > SHORTS_PAPERCRAFT_TIMEOUT > 900).
+        self.timeout_s = float(
+            self.options.get("capture_timeout_s") or os.environ.get("SHORTS_PAPERCRAFT_TIMEOUT") or 900
+        )
         raw_motion = self.options.get("motion")
         self.motion = _merge_motion(DEFAULT_MOTION, dict(raw_motion) if isinstance(raw_motion, Mapping) else {})
         self._cache: dict[tuple[str, str], dict[str, Path]] = {}
@@ -112,6 +117,7 @@ class PapercraftAdapter(VisualRenderer):
             "fallback": self.fallback_name or None,
             "motion": json.loads(json.dumps(self.motion)),
             "size": self.size_arg,
+            "timeout_s": self.timeout_s,
         }
 
     def motion_payload(self, req: RenderRequest | None = None) -> dict[str, Any]:
@@ -324,7 +330,20 @@ class PapercraftAdapter(VisualRenderer):
             "frames",
             *[str(arg) for arg in self.extra_args],
         ]
-        proc = subprocess.run(cmd, cwd=str(project), capture_output=True, text=True, errors="replace")
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(project),
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=self.timeout_s,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RendererError(
+                f"papercraft capture 시간 초과({self.timeout_s:g}s) — Playwright/Chromium 이 멈췄을 수 있습니다. "
+                f"renderer.options.capture_timeout_s 로 늘리거나 fallback 렌더러를 쓰세요."
+            ) from exc
         if proc.returncode != 0:
             tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-14:])
             raise RendererError(f"papercraft capture 실패 (exit {proc.returncode}):\n{tail}")

@@ -9,19 +9,32 @@
     (영상이 만들어진 것처럼 보이는 ``succeeded`` 는 절대 쓰지 않는다.)
     ``SHORTS_RENDER_MODE=pipeline`` 으로 고정하면 이 폴백 없이 실패로 끝난다.
 
-잡은 프로세스 메모리에 있다(서버를 재시작하면 사라진다). 산출물 경로와 상태는
-``projects/{id}/build`` · ``projects/{id}/output`` 아래 파일로 남는다.
+동시성·취소·타임아웃
+    * 실행은 ``ThreadPoolExecutor`` 로 제한한다(``SHORTS_RENDER_WORKERS``, 기본 2). 잡마다
+      스레드를 무제한으로 만들지 않는다.
+    * 작업 폴더는 **잡마다** ``projects/{id}/build/{job_id}`` 다. 같은 프로젝트를 동시에 두 번
+      렌더해도 클립·자막 파일이 서로를 덮어쓰지 않는다(최종 mp4 는 ``projects/{id}/output``).
+    * ``DELETE /api/jobs/{id}``(또는 ``POST /api/jobs/{id}/cancel``)로 취소한다. 대기 중이면 즉시
+      ``cancelled``, 실행 중이면 ``cancel_requested`` 를 세우고 다음 단계(장면 경계)에서 멈춘다.
+    * 외부 실행(papercraft capture)에는 타임아웃이 걸린다(``SHORTS_PAPERCRAFT_TIMEOUT``).
+
+잡 상태는 ``projects/{id}/jobs/{job_id}.json`` 에도 남는다(서버를 재시작해도 완료/실패 이력을
+``GET /api/jobs`` 로 볼 수 있다). 산출물 경로와 상태는 ``projects/{id}/build/{job_id}`` ·
+``projects/{id}/output`` 아래 파일로 남는다.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import os
 import sys
 import threading
+import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -35,6 +48,20 @@ STATUS_RUNNING = "running"
 STATUS_SUCCEEDED = "succeeded"
 STATUS_FAILED = "failed"
 STATUS_UNAVAILABLE = "unavailable"
+STATUS_CANCELLED = "cancelled"
+
+#: 더 이상 진행되지 않는 상태(폴링을 멈춰도 되는 시점).
+TERMINAL_STATUSES = (STATUS_SUCCEEDED, STATUS_FAILED, STATUS_UNAVAILABLE, STATUS_CANCELLED)
+
+WORKERS_ENV = "SHORTS_RENDER_WORKERS"
+DEFAULT_WORKERS = 2
+
+#: 잡별 작업 폴더·이력이 놓이는 하위 폴더 이름.
+BUILD_DIRNAME = "build"
+JOBS_DIRNAME = "jobs"
+
+AUTO_BLOCK_ENV = "SHORTS_AUTO_BLOCK"
+KEEP_WORK_ENV = "SHORTS_KEEP_WORK"
 
 MODE_AUTO = "auto"
 MODE_PIPELINE = "pipeline"
@@ -205,14 +232,22 @@ class RenderOptions:
 
 
 class JobRegistry:
-    """잡 상태 보관소(스레드 안전, 최근 N개만 유지)."""
+    """잡 상태 보관소(스레드 안전, 최근 N개만 유지).
 
-    def __init__(self, max_jobs: int = 200) -> None:
+    ``store`` 를 주면 잡 상태를 ``projects/{id}/jobs/{job_id}.json`` 에도 쓰고, 메모리에 없는
+    잡은 디스크에서 찾는다(서버 재시작 후에도 이력 조회 가능). 저장 실패는 잡을 실패시키지
+    않고 경고만 남긴다(기록은 부가 기능이다).
+    """
+
+    def __init__(self, max_jobs: int = 200, store: ProjectStore | None = None) -> None:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._order: list[str] = []
         self._lock = threading.RLock()
         self._max_jobs = max_jobs
+        self._store = store
+        self._persist_state: dict[str, tuple[float, str]] = {}
 
+    # -- 공개 API -----------------------------------------------------------
     def create(self, project_id: str, request: Mapping[str, Any], *, mode: str) -> dict[str, Any]:
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         job = {
@@ -225,6 +260,7 @@ class JobRegistry:
             "outputs": [],
             "warnings": [],
             "error": None,
+            "cancel_requested": False,
             "request": dict(request),
             "created_at": utc_now(),
             "started_at": None,
@@ -236,12 +272,16 @@ class JobRegistry:
             while len(self._order) > self._max_jobs:
                 stale = self._order.pop(0)
                 self._jobs.pop(stale, None)
-        return dict(job)
+            self._persist(job)
+        return _copy(job)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             job = self._jobs.get(job_id)
-            return _copy(job) if job else None
+            if job is not None:
+                return _copy(job)
+        stored = self._load_from_disk(job_id)
+        return stored
 
     def update(self, job_id: str, **fields: Any) -> dict[str, Any] | None:
         with self._lock:
@@ -249,26 +289,147 @@ class JobRegistry:
             if job is None:
                 return None
             job.update(fields)
+            self._persist(job)
             return _copy(job)
 
     def list(self, project_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """최신순 목록. 메모리에 없는(재시작 전) 잡은 디스크 이력에서 채운다."""
         with self._lock:
             items = [self._jobs[job_id] for job_id in reversed(self._order)]
-            if project_id:
-                items = [job for job in items if job["project_id"] == project_id]
-            return [_copy(job) for job in items[:limit]]
+            seen = {job["job_id"] for job in items}
+            for job in self._load_project_history(project_id):
+                if job["job_id"] not in seen:
+                    items.append(job)
+        if project_id:
+            items = [job for job in items if job["project_id"] == project_id]
+        items.sort(key=lambda job: str(job.get("created_at") or ""), reverse=True)
+        return [_copy(job) for job in items[:limit]]
 
     def latest_for(self, project_id: str) -> dict[str, Any] | None:
         jobs = self.list(project_id=project_id, limit=1)
         return jobs[0] if jobs else None
+
+    # -- 취소 ---------------------------------------------------------------
+    def cancel(self, job_id: str) -> dict[str, Any] | None:
+        """취소를 요청한다. 대기 중이면 바로 ``cancelled``, 실행 중이면 플래그만 세운다.
+
+        이미 끝난 잡은 그대로 돌려준다(호출부가 ``cancel_requested`` 와 ``status`` 로 판단).
+        없는 잡은 ``None``.
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return self._load_from_disk(job_id)
+            if job.get("status") in TERMINAL_STATUSES:
+                return _copy(job)
+            job["cancel_requested"] = True
+            if job.get("status") == STATUS_QUEUED:
+                job.update(
+                    status=STATUS_CANCELLED,
+                    progress=0,
+                    message="취소되었습니다. (아직 시작하지 않았습니다)",
+                    finished_at=utc_now(),
+                )
+            else:
+                job["message"] = "취소 요청을 받았습니다. 다음 단계에서 멈춥니다."
+            self._persist(job, force=True)
+            return _copy(job)
+
+    def cancel_requested(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            return bool(job.get("cancel_requested"))
+
+    # -- 영속화 -------------------------------------------------------------
+    def jobs_dir(self, project_id: str) -> Path | None:
+        if self._store is None:
+            return None
+        try:
+            return self._store.project_dir(project_id) / JOBS_DIRNAME
+        except Exception:  # noqa: BLE001 - 잘못된 project_id 는 저장할 곳이 없다
+            return None
+
+    def job_path(self, project_id: str, job_id: str) -> Path | None:
+        folder = self.jobs_dir(project_id)
+        return folder / f"{job_id}.json" if folder is not None else None
+
+    def _persist(self, job: Mapping[str, Any], *, force: bool = False) -> None:
+        """잡 상태를 디스크에 쓴다. 진행률 갱신은 0.5초에 한 번만(상태가 바뀌면 항상)."""
+        if self._store is None:
+            return
+        job_id = str(job.get("job_id") or "")
+        status = str(job.get("status") or "")
+        now = time.monotonic()
+        last = self._persist_state.get(job_id)
+        if not force and last is not None and status == last[1] and now - last[0] < 0.5:
+            return
+        self._persist_state[job_id] = (now, status)
+        path = self.job_path(str(job.get("project_id") or ""), job_id)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(
+                json.dumps(_copy(job), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            os.replace(tmp, path)
+        except OSError as exc:  # 디스크 가득·권한 문제로 잡 자체를 망치지 않는다
+            log.warning("잡 상태를 저장하지 못했습니다: %s (%s)", path, exc)
+
+    def _load_from_disk(self, job_id: str) -> dict[str, Any] | None:
+        if self._store is None:
+            return None
+        try:
+            projects = [path for path in self._store.root.iterdir() if path.is_dir()]
+        except OSError:
+            return None
+        for project in projects:
+            path = project / JOBS_DIRNAME / f"{job_id}.json"
+            job = _read_job_file(path)
+            if job is not None:
+                return job
+        return None
+
+    def _load_project_history(self, project_id: str | None) -> list[dict[str, Any]]:
+        if self._store is None:
+            return []
+        try:
+            projects = (
+                [self._store.project_dir(project_id)]
+                if project_id
+                else [path for path in self._store.root.iterdir() if path.is_dir()]
+            )
+        except Exception:  # noqa: BLE001 - 없는 프로젝트/권한 문제
+            return []
+        jobs: list[dict[str, Any]] = []
+        for project in projects:
+            folder = project / JOBS_DIRNAME
+            if not folder.is_dir():
+                continue
+            for path in folder.glob("*.json"):
+                job = _read_job_file(path)
+                if job is not None:
+                    jobs.append(job)
+        return jobs
 
 
 class PipelineUnavailable(RuntimeError):
     """파이프라인 모듈이 없는데 실제 렌더를 요구했을 때."""
 
 
+class JobCancelled(RuntimeError):
+    """취소 요청을 받아 잡을 중간에 멈출 때(실패가 아니라 ``cancelled``)."""
+
+
 class RenderRunner:
-    """프로젝트 하나를 백그라운드로 렌더하는 실행기."""
+    """프로젝트 하나를 백그라운드로 렌더하는 실행기.
+
+    워커 수는 ``max_workers``(기본 ``SHORTS_RENDER_WORKERS`` 또는 2)로 제한한다. 작업 폴더는
+    잡마다 ``projects/{id}/build/{job_id}`` 이므로 같은 편을 동시에 렌더해도 파일이 섞이지 않는다.
+    """
 
     def __init__(
         self,
@@ -277,11 +438,17 @@ class RenderRunner:
         registry: JobRegistry | None = None,
         repo_root: str | Path | None = None,
         mode: str | None = None,
+        max_workers: int | None = None,
     ) -> None:
         self.store = store
-        self.registry = registry or JobRegistry()
+        self.registry = registry or JobRegistry(store=store)
         self.repo_root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parents[2]
         self.mode = _normalize_mode(mode or os.environ.get("SHORTS_RENDER_MODE") or MODE_AUTO)
+        self.max_workers = _resolve_workers(max_workers)
+        self._executor = ThreadPoolExecutor(
+            max_workers=self.max_workers,
+            thread_name_prefix="render",
+        )
 
     # -- API ---------------------------------------------------------------
     def submit(self, project_id: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -295,17 +462,34 @@ class RenderRunner:
             self.store.save_render_layout(project_id, options.layout)
         resolved = self._resolve_mode(options.mode)
         job = self.registry.create(project_id, options.to_dict(), mode=resolved)
-        thread = threading.Thread(
-            target=self._run,
-            args=(job["job_id"], project_id, options, resolved),
-            name=f"render-{job['job_id']}",
-            daemon=True,
-        )
-        thread.start()
+        self._executor.submit(self._run, job["job_id"], project_id, options, resolved)
         return job
 
+    def cancel(self, job_id: str) -> dict[str, Any] | None:
+        """잡 취소(없는 잡은 ``None``). 대기 중이면 즉시 끝나고, 실행 중이면 다음 단계에서 멈춘다."""
+        return self.registry.cancel(job_id)
+
+    def shutdown(self, wait: bool = False) -> None:
+        """워커를 정리한다(앱 종료·테스트 뒷정리용)."""
+        self._executor.shutdown(wait=wait, cancel_futures=True)
+
+    def work_dir_for(self, project_id: str, job_id: str) -> Path:
+        """잡 하나의 작업 폴더 — 같은 프로젝트의 동시 렌더가 서로를 덮어쓰지 않는 자리."""
+        return self.store.project_dir(project_id) / BUILD_DIRNAME / job_id
+
     # -- 내부 ---------------------------------------------------------------
+    def _finish_cancelled(self, job_id: str, message: str = "사용자 요청으로 취소되었습니다.") -> None:
+        self.registry.update(
+            job_id,
+            status=STATUS_CANCELLED,
+            message=message,
+            finished_at=utc_now(),
+        )
+
     def _run(self, job_id: str, project_id: str, options: RenderOptions, mode: str) -> None:
+        if self.registry.cancel_requested(job_id):
+            self._finish_cancelled(job_id, "취소되었습니다. (시작 전에 취소 요청을 받았습니다)")
+            return
         self.registry.update(
             job_id,
             status=STATUS_RUNNING,
@@ -325,6 +509,10 @@ class RenderRunner:
                 )
                 return
             outputs, warnings = self._render_with_pipeline(job_id, project_id, options)
+            if self.registry.cancel_requested(job_id):
+                # 마지막 단계에서 취소를 받았으면 성공으로 세지 않는다.
+                self._finish_cancelled(job_id, "취소되었습니다. (렌더 마무리 단계에서 중단)")
+                return
             self.registry.update(
                 job_id,
                 status=STATUS_SUCCEEDED,
@@ -335,6 +523,9 @@ class RenderRunner:
                 message=_success_message(outputs, dry_run=options.dry_run),
                 finished_at=utc_now(),
             )
+        except JobCancelled as exc:
+            log.info("렌더 잡 취소: %s (%s)", job_id, exc)
+            self._finish_cancelled(job_id, f"취소되었습니다: {exc}" if str(exc) else "사용자 요청으로 취소되었습니다.")
         except Exception as exc:  # noqa: BLE001 - 잡 실패는 상태로 남긴다
             log.exception("렌더 잡 실패: %s", job_id)
             self.registry.update(
@@ -383,10 +574,11 @@ class RenderRunner:
                 scene_id: " ".join(items) for scene_id, items in options.sentences.items() if items
             }
         build_options = BuildOptions(
-            work_dir=project_dir / "build",
+            # 잡마다 다른 작업 폴더: 동시 렌더가 클립·자막 파일을 덮어쓰지 않는다.
+            work_dir=self.work_dir_for(project_id, job_id),
             out_dir=project_dir / "output",
             make_clips=not options.stills_only,
-            keep_work=True,
+            keep_work=_env_flag(KEEP_WORK_ENV, default=True),
             dry_run=options.dry_run,
             bgm=Path(options.bgm) if options.bgm else None,
             log=self._log_hook(job_id),
@@ -403,6 +595,8 @@ class RenderRunner:
                     warnings.append(f"씬 '{scene_id}' 는 대본에 없어 주입한 문장을 무시했습니다.")
         total = max(1, len(langs))
         for index, lang in enumerate(langs, start=1):
+            if self.registry.cancel_requested(job_id):
+                raise JobCancelled(f"[{lang}] 시작 전 취소")
             self.registry.update(
                 job_id,
                 progress=min(90, 10 + int((index - 1) / total * 80)),
@@ -416,6 +610,7 @@ class RenderRunner:
                     "output_path": str(result.output_path),
                     "duration_s": round(result.duration_s, 3),
                     "subtitle_path": str(result.subtitle_path) if result.subtitle_path else None,
+                    "work_dir": str(result.work_dir) if result.work_dir else None,
                     "scenes": len(result.scenes),
                     "dry_run": options.dry_run,
                 }
@@ -432,6 +627,9 @@ class RenderRunner:
         state = {"count": 0}
 
         def _hook(message: str) -> None:
+            if self.registry.cancel_requested(job_id):
+                # 다음 장면 경계(합성·렌더 직전)에서 멈춘다 - 외부 프로세스를 강제로 죽이지 않는다.
+                raise JobCancelled("장면 사이에서 멈췄습니다")
             state["count"] += 1
             job = self.registry.get(job_id)
             if job is None:
@@ -486,6 +684,52 @@ def _success_message(outputs: list[dict[str, Any]], *, dry_run: bool) -> str:
         return "렌더는 끝났지만 산출물이 없습니다."
     summary = ", ".join(f"{item['lang']} {item['duration_s']}s" for item in outputs)
     return f"렌더 완료: {summary}"
+
+
+def _resolve_workers(value: int | None = None) -> int:
+    """동시 렌더 수 — 인자 > ``SHORTS_RENDER_WORKERS`` > 기본 2 (최소 1, 최대 16)."""
+    raw: Any = value
+    if raw is None or raw == "":
+        raw = os.environ.get(WORKERS_ENV)
+    try:
+        workers = int(raw) if raw not in (None, "") else DEFAULT_WORKERS
+    except (TypeError, ValueError):
+        workers = DEFAULT_WORKERS
+    return max(1, min(16, workers))
+
+
+def _env_flag(name: str, *, default: bool) -> bool:
+    """``0/false/off/no`` 면 False, ``1/true/on/yes`` 면 True, 없거나 이상하면 ``default``."""
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    text = str(raw).strip().lower()
+    if text in {"0", "false", "off", "no", "n"}:
+        return False
+    if text in {"1", "true", "on", "yes", "y"}:
+        return True
+    return default
+
+
+def _read_job_file(path: Path) -> dict[str, Any] | None:
+    """``projects/{id}/jobs/{job_id}.json`` 을 읽는다(깨진 파일은 건너뜁니다)."""
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        log.warning("잡 이력을 읽지 못해 건너뜁니다: %s (%s)", path, exc)
+        return None
+    if not isinstance(raw, Mapping):
+        return None
+    job = _copy(raw)
+    job.setdefault("job_id", path.stem)
+    job.setdefault("project_id", path.parent.parent.name)
+    job.setdefault("outputs", [])
+    job.setdefault("warnings", [])
+    job.setdefault("request", {})
+    job.setdefault("cancel_requested", False)
+    return job
 
 
 def _copy(job: Mapping[str, Any]) -> dict[str, Any]:
