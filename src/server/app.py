@@ -14,6 +14,9 @@
     GET    /api/projects/{id}/assets/used  이미 쓴 소재 목록
     POST   /api/projects/{id}/assets/used  이미 쓴 소재 등록
     POST   /api/projects/{id}/assets/filter 후보 소재 중복 필터(기록 안 함)
+    GET    /api/projects/{id}/assets        프로젝트 assets/ 폴더의 소재 파일 목록
+    POST   /api/projects/{id}/assets/{name} 소재 파일 업로드(본문 = 파일 바이트)
+    GET    /api/projects/{id}/assets/file   소재 파일 내용(미리보기, ?path=assets/x.mp4)
     POST   /api/projects/{id}/tts-sync     문장별 TTS 재합성 + 타임코드
     POST   /api/projects/{id}/hook-chips   첫 문장 후킹 후보(규칙/직접 주입)
     GET    /api/profiles                   프로필 목록(선택 드롭다운)
@@ -34,7 +37,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from . import __version__
@@ -375,6 +378,28 @@ def create_app(
         body = _payload(payload)
         result = store.filter_assets(project_id, body.get("assets") or [])
         return {"project_id": project_id, **result}
+
+    # -- 소재 파일(프로젝트 assets/ 폴더) -------------------------------
+    @app.get("/api/projects/{project_id}/assets", summary="프로젝트 소재 파일 목록")
+    def list_assets(project_id: str, dir: str | None = Query(default=None, description="assets 기준 하위 폴더")) -> dict[str, Any]:
+        return store.list_assets(project_id, str(dir or ""))
+
+    @app.get("/api/projects/{project_id}/assets/file", summary="소재 파일 내용(미리보기)")
+    def get_asset_file(project_id: str, path: str = Query(description="assets 기준 상대 경로")) -> FileResponse:
+        try:
+            target = store.asset_file(project_id, path)
+        except StoryValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return FileResponse(target, filename=target.name)
+
+    @app.post("/api/projects/{project_id}/assets/{filename}", status_code=201, summary="소재 파일 업로드(본문=파일 바이트)")
+    async def upload_asset(project_id: str, filename: str, request: Request) -> dict[str, Any]:
+        payload = await request.body()
+        try:
+            entry = store.save_asset(project_id, filename, payload)
+        except StoryValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"project_id": project_id, "asset": entry}
 
     # -- 대본·음성 동기화 -------------------------------------------------
     @app.post("/api/projects/{project_id}/tts-sync", summary="문장별 TTS 재합성 + 타임코드")

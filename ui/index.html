@@ -247,7 +247,7 @@
               <div class="pane-head-row">
                 <div>
                   <h3>소재 후보</h3>
-                  <p class="hint">이미 쓴 소재는 자동으로 숨깁니다. <code>used_assets.json</code> 기준.</p>
+                  <p class="hint">편의 <code>assets/</code> 폴더 소재를 보여 줍니다. ‘쓰기’를 누르면 고른 컷에 소재가 붙습니다. <code>used_assets.json</code> 기준으로 이미 쓴 소재는 숨깁니다.</p>
                 </div>
                 <label class="inline-switch">
                   <button class="switch" type="button" id="swHideUsed" role="switch" aria-checked="true" aria-label="이미 쓴 소재 숨기기"></button>
@@ -257,7 +257,9 @@
               <div class="asset-toolbar">
                 <span class="chip chip--ghost" id="assetCounts">후보 0 · 새 소재 0 · 사용 0</span>
                 <span class="spacer"></span>
-                <span class="api-note">POST /api/projects/{id}/assets/filter</span>
+                <label class="btn btn--sm" for="assetUpload" title="찍은 영상·사진을 편의 assets/ 폴더에 올립니다">소재 올리기</label>
+                <input id="assetUpload" type="file" accept="video/*,image/*" multiple hidden>
+                <span class="api-note">GET /api/projects/{id}/assets</span>
               </div>
               <div class="asset-grid" id="assetGrid"></div>
             </section>

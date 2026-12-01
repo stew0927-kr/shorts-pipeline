@@ -17,11 +17,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import quote
 
 from .schema import (
     CONTROL_ROOM_NAMESPACE,
@@ -54,6 +56,18 @@ STORY_FILENAME = "story.json"
 USED_ASSETS_FILENAME = "used_assets.json"
 USED_ASSETS_VERSION = 1
 META_NAMESPACE = CONTROL_ROOM_NAMESPACE
+
+#: 프로젝트별 소재(찍은 영상·사진) 폴더 이름. ``story.json`` 의 씬 ``asset`` 이 가리킨다.
+ASSETS_DIRNAME = "assets"
+
+#: 소재 업로드로 받을 수 있는 확장자(이미지·영상). 렌더러가 읽을 수 있는 것만 받는다.
+ASSET_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+ASSET_VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv", ".m4v"}
+ASSET_AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".aac"}
+ASSET_SUFFIXES = ASSET_IMAGE_SUFFIXES | ASSET_VIDEO_SUFFIXES | ASSET_AUDIO_SUFFIXES
+
+#: 소재 하나의 최대 크기(256MB). 숏폼 클립이면 충분하고, 실수로 큰 파일을 올리는 것을 막는다.
+ASSET_MAX_BYTES = 256 * 1024 * 1024
 
 
 def utc_now() -> str:
@@ -117,6 +131,10 @@ class ProjectStore:
 
     def used_assets_path(self, project_id: str) -> Path:
         return self.project_dir(project_id) / USED_ASSETS_FILENAME
+
+    def assets_dir(self, project_id: str) -> Path:
+        """프로젝트 소재 폴더(``projects/{id}/assets``). 없으면 만들지 않고 경로만 돌려준다."""
+        return self.project_dir(project_id) / ASSETS_DIRNAME
 
     # -- 조회 ---------------------------------------------------------------
     def list_projects(self, *, status: str | None = None, profile: str | None = None) -> list[dict[str, Any]]:
@@ -353,6 +371,75 @@ class ProjectStore:
             "counts": {"candidates": len(candidates), "fresh": len(fresh), "used": len(taken)},
         }
 
+    # -- 소재 파일(프로젝트 assets/ 폴더) ----------------------------------
+    def list_assets(self, project_id: str, subdir: str = "") -> dict[str, Any]:
+        """``projects/{id}/assets`` 안의 소재 파일 목록(이미지/영상/오디오).
+
+        ``subdir`` 은 assets 폴더 기준 하위 폴더(예: ``2026-12``)다. 프로젝트 밖으로 나가는
+        경로는 거절한다. 각 항목은 ``story.json`` 의 씬 ``asset`` 에 그대로 넣을 수 있는
+        ``asset_path``(절대 경로)와 미리보기용 ``url`` 을 함께 준다.
+        """
+        with self._lock:
+            self.get_story(project_id)  # 없는 프로젝트면 ProjectNotFound
+        base = self.assets_dir(project_id)
+        root = _safe_asset_path(base, subdir, must_exist=False) if subdir else base
+        if root is None or not root.is_dir():
+            return {"project_id": project_id, "dir": subdir or "", "assets": [], "count": 0}
+        items: list[dict[str, Any]] = []
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.name.startswith("."):
+                continue
+            entry = _asset_entry(project_id, base, path)
+            if entry:
+                items.append(entry)
+        items.sort(key=lambda item: item.get("modified_at") or "", reverse=True)
+        return {"project_id": project_id, "dir": subdir or "", "assets": items, "count": len(items)}
+
+    def save_asset(self, project_id: str, filename: str, data: bytes) -> dict[str, Any]:
+        """소재 파일을 ``assets/`` 에 저장한다(이미 있으면 ``-2`` 를 붙인다).
+
+        파일 이름은 경로 문자가 없는 것만 받고, 확장자는 렌더러가 읽는 것만 허용한다.
+        """
+        name = _safe_asset_filename(filename)
+        suffix = Path(name).suffix.lower()
+        if suffix not in ASSET_SUFFIXES:
+            raise StoryValidationError(
+                f"소재로 쓸 수 없는 확장자입니다: {suffix or '(없음)'} "
+                f"(가능: {', '.join(sorted(ASSET_SUFFIXES))})"
+            )
+        if not data:
+            raise StoryValidationError("빈 파일은 소재로 저장할 수 없습니다.")
+        if len(data) > ASSET_MAX_BYTES:
+            raise StoryValidationError(
+                f"소재 파일이 너무 큽니다({len(data) // (1024 * 1024)}MB, 최대 {ASSET_MAX_BYTES // (1024 * 1024)}MB)."
+            )
+        with self._lock:
+            self.get_story(project_id)
+            folder = self.assets_dir(project_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / name
+            index = 2
+            while target.exists():
+                target = folder / f"{Path(name).stem}-{index}{suffix}"
+                index += 1
+            tmp = target.with_suffix(target.suffix + ".part")
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+        entry = _asset_entry(project_id, folder, target)
+        if entry is None:
+            raise StoryValidationError(f"소재 파일을 저장하지 못했습니다: {name}")
+        return entry
+
+    def asset_file(self, project_id: str, rel_path: str) -> Path:
+        """``assets/`` 안의 실제 파일 경로(미리보기/서빙용). 경로 탈출은 ``StoryValidationError``."""
+        with self._lock:
+            self.get_story(project_id)
+        base = self.assets_dir(project_id)
+        path = _safe_asset_path(base, rel_path, must_exist=True)
+        if path is None or not path.is_file():
+            raise StoryValidationError(f"소재 파일을 찾을 수 없습니다: {rel_path}")
+        return path
+
     def update_scene(self, project_id: str, scene_id: str, patch: Mapping[str, Any]) -> dict[str, Any]:
         """씬 하나만 부분 수정. ``scene_id`` 가 없으면 ``KeyError`` 를 올린다."""
         if not isinstance(patch, Mapping):
@@ -523,3 +610,80 @@ def _merge_dict(base: Any, patch: Any) -> dict[str, Any]:
     if isinstance(patch, Mapping):
         merged.update(patch)
     return merged
+
+
+# ---------------------------------------------------------------------------
+# 소재 파일 경로·항목 (assets/ 폴더)
+# ---------------------------------------------------------------------------
+_ASSET_NAME_RE = re.compile(r"[^A-Za-z0-9._\-가-힣]+")
+
+
+def _safe_asset_filename(raw: str) -> str:
+    """업로드 파일 이름을 안전하게 만든다(경로 문자·제어문자 제거, 최대 120자)."""
+    name = Path(str(raw or "")).name.strip().replace("\\", "-").replace("/", "-")
+    name = _ASSET_NAME_RE.sub("-", name)
+    name = re.sub(r"-{2,}", "-", name).strip("-_.")
+    if not name:
+        raise StoryValidationError("소재 파일 이름이 비어 있습니다.")
+    stem, suffix = Path(name).stem, Path(name).suffix
+    if not suffix:
+        raise StoryValidationError("소재 파일에는 확장자가 필요합니다(예: .mp4/.jpg).")
+    stem = stem[: max(1, 120 - len(suffix))]
+    return f"{stem}{suffix.lower()}"
+
+
+def _safe_asset_path(base: Path, relative: str, *, must_exist: bool = True) -> Path | None:
+    """``base`` 안으로 한정한 경로. 밖으로 나가거나 없으면 ``None``(없으면 거부)."""
+    text = str(relative or "").strip().replace("\\", "/")
+    if not text:
+        return None
+    candidate = Path(text)
+    if candidate.is_absolute():
+        candidate = Path(candidate.name)  # 절대 경로는 파일 이름만 받는다
+    resolved = (base / candidate).resolve()
+    try:
+        resolved.relative_to(base.resolve())
+    except ValueError:
+        return None
+    if must_exist and not resolved.exists():
+        return None
+    return resolved
+
+
+def _asset_kind(suffix: str) -> str:
+    if suffix in ASSET_IMAGE_SUFFIXES:
+        return "image"
+    if suffix in ASSET_VIDEO_SUFFIXES:
+        return "video"
+    if suffix in ASSET_AUDIO_SUFFIXES:
+        return "audio"
+    return "file"
+
+
+def _asset_entry(project_id: str, base: Path, path: Path) -> dict[str, Any] | None:
+    """소재 파일 하나를 UI·씬 ``asset`` 이 쓸 수 있는 항목으로 만든다.
+
+    ``asset_path`` 는 렌더러(``clip_kenburns`` 등)가 바로 읽는 **절대 경로**이고,
+    ``path`` 는 프로젝트 기준 상대 경로(``assets/x.mp4``), ``url`` 은 미리보기용 API 경로다.
+    """
+    suffix = path.suffix.lower()
+    kind = _asset_kind(suffix)
+    if kind == "file":
+        return None
+    try:
+        stat = path.stat()
+        relative = path.relative_to(base).as_posix()
+    except (OSError, ValueError):
+        return None
+    return {
+        "name": path.name,
+        "kind": kind,
+        "path": f"{ASSETS_DIRNAME}/{relative}",
+        "asset_path": str(path.resolve()),
+        "url": f"/api/projects/{project_id}/assets/file?path={quote(relative)}",
+        "bytes": stat.st_size,
+        "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z"),
+    }
