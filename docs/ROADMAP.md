@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 7/9 · P2 0/8** — PR #9~#17 병합 · `219 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 8/9 · P2 0/8** — PR #9~#18 병합 · `225 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -118,7 +118,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: 사람이 풀어야 하는 실패(엔진/렌더/설정)면 `episode.status=blocked` +
               `blocked_reason` 요약이 저장되고, 홈의 "막힌 편" 배너에 잡힌다(테스트 2개).
   - 검증: `python -m pytest tests/test_episode_api.py -q -k block`
-- [ ] **P1-4** 재시도·임시파일 정리·디스크 관리 구멍
+- [x] **P1-4** 재시도·임시파일 정리·디스크 관리 구멍 — PR #18 · `126edc3`
   - 대상: `src/pipeline.py`, `src/server/jobs.py`, `cached_sentence_tts.py`
   - 완료 기준: TTS 일시 오류에 지수 백오프 재시도, 실패 시 반쪽 산출물 정리, `tts_cache` 상한이
               설정으로 존재한다(테스트 3개).
@@ -194,3 +194,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P0-4 동시 렌더 격리·취소·타임아웃·잡 영속화 | #15 | `c244f4a` | 2026-12-02 | 212 passed |
 | P1-2·P1-3 실제 렌더 경로 테스트 · 실패→막힘 | #16 | `10f0e4f` | 2026-12-02 | 216 passed |
 | P1-1 cached_sentence 단어 타임스탬프 유지 | #17 | `631d57e` | 2026-12-02 | 219 passed |
+| P1-4 TTS 재시도·실패 정리·tts_cache 상한 | #18 | `126edc3` | 2026-12-02 | 225 passed |
