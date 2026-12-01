@@ -53,11 +53,43 @@ PIPELINE_MISSING_MESSAGE = (
 )
 
 
+#: 프로필을 어디에서도 찾지 못했을 때 쓰는 마지막 값.
+PROFILE_FALLBACK = "default"
+
+#: ``profile_source`` 값 — 요청 본문 / 프로젝트 편 메타(``episode.profile``) / 마지막 기본값.
+PROFILE_FROM_REQUEST = "request"
+PROFILE_FROM_EPISODE = "episode"
+PROFILE_FROM_FALLBACK = "fallback"
+
+
+def project_profile(story: Mapping[str, Any] | None) -> str:
+    """대본에 저장된 편 프로필(``meta.control_room.episode.profile``). 없으면 ``""``.
+
+    편 메타를 기본값으로 채우지 않고 **저장된 값만** 본다. 그래야 편 메타가 아예 없는
+    예전 ``story.json`` 이 프로젝트에 지정된 적 없는 프로필로 렌더되지 않는다.
+    """
+    from .schema import CONTROL_ROOM_NAMESPACE, EPISODE_META_KEY
+
+    if not isinstance(story, Mapping):
+        return ""
+    meta = story.get("meta")
+    control = meta.get(CONTROL_ROOM_NAMESPACE) if isinstance(meta, Mapping) else None
+    episode = control.get(EPISODE_META_KEY) if isinstance(control, Mapping) else None
+    if not isinstance(episode, Mapping):
+        return ""
+    return str(episode.get("profile") or "").strip()
+
+
 @dataclass
 class RenderOptions:
-    """렌더 요청 옵션(대부분 파이프라인 build 옵션과 1:1)."""
+    """렌더 요청 옵션(대부분 파이프라인 build 옵션과 1:1).
 
-    profile: str = "default"
+    ``profile`` 은 **요청에 적힌 값만** 담는다(생략하면 ``None``). 실제 프로필은
+    :meth:`resolve_profile` 이 요청 > 프로젝트 편 메타 > 기본값 순으로 정한다.
+    """
+
+    profile: str | None = None
+    profile_source: str = ""  #: request | episode | fallback (resolve_profile 이 채운다)
     langs: list[str] | None = None
     dry_run: bool = False
     stills_only: bool = False
@@ -94,7 +126,8 @@ class RenderOptions:
             "blur_box",
         }
         return cls(
-            profile=str(payload.get("profile") or "default"),
+            profile=str(payload.get("profile") or "").strip() or None,
+            profile_source=PROFILE_FROM_REQUEST if str(payload.get("profile") or "").strip() else "",
             langs=langs,
             dry_run=bool(payload.get("dry_run")),
             stills_only=bool(payload.get("stills_only")),
@@ -104,12 +137,32 @@ class RenderOptions:
             extra={key: value for key, value in payload.items() if key not in known},
         )
 
+    def resolve_profile(self, story: Mapping[str, Any] | None = None) -> str:
+        """실제 렌더에 쓸 프로필 id 를 정한다(요청 > 프로젝트 편 프로필 > ``default``).
+
+        관제실·에이전트가 ``project_id`` 만 보내는 경로에서 프로젝트가 고른 채널 컨셉
+        (``episode.profile``)이 조용히 ``default`` 로 바뀌지 않게 하려는 규칙이다.
+        이미 정해진 값이 있으면 그대로 돌려준다(여러 번 불러도 같다).
+        """
+        if not self.profile:
+            episode_profile = project_profile(story)
+            if episode_profile:
+                self.profile = episode_profile
+                self.profile_source = self.profile_source or PROFILE_FROM_EPISODE
+            else:
+                self.profile = PROFILE_FALLBACK
+                self.profile_source = self.profile_source or PROFILE_FROM_FALLBACK
+        self.profile_source = self.profile_source or PROFILE_FROM_REQUEST
+        return self.profile
+
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
-            "profile": self.profile,
+            "profile": self.profile or PROFILE_FALLBACK,
             "dry_run": self.dry_run,
             "stills_only": self.stills_only,
         }
+        if self.profile_source:
+            data["profile_source"] = self.profile_source
         if self.langs:
             data["langs"] = list(self.langs)
         if self.bgm:
@@ -205,8 +258,10 @@ class RenderRunner:
     # -- API ---------------------------------------------------------------
     def submit(self, project_id: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """잡을 등록하고 즉시 상태를 돌려준다. 없는 프로젝트면 ``ProjectNotFound``."""
-        self.store.get_story(project_id)  # 존재 확인(없으면 ProjectNotFound)
+        story = self.store.get_story(project_id)  # 존재 확인(없으면 ProjectNotFound)
         options = RenderOptions.from_payload(payload)
+        # 요청에 프로필이 없으면 프로젝트 편 프로필을 따른다(관제실·에이전트 경로).
+        options.resolve_profile(story)
         if options.layout:
             # 요청에 실린 자막 위치·블러를 프로젝트 저장값으로 남긴다(다음 렌더도 같은 자리).
             self.store.save_render_layout(project_id, options.layout)
@@ -285,7 +340,9 @@ class RenderRunner:
 
         story_path = self.store.story_path(project_id)
         script = StoryScript.from_json(story_path)
-        profile = load_profile(options.profile)
+        # 직접 호출되는 경로(테스트·MCP)에서도 같은 규칙으로 프로필을 정한다.
+        story_meta = getattr(script, "meta", None)
+        profile = load_profile(options.resolve_profile({"meta": story_meta} if story_meta else None))
         langs = options.langs or script.languages
         saved_layout = render_layout_from_meta(getattr(script, "meta", None))
 

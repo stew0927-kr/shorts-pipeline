@@ -100,7 +100,13 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "project_id": {"type": "string"},
-                "profile": {"type": "string", "default": "default", "description": "profiles/*.yaml 이름"},
+                "profile": {
+                    "type": "string",
+                    "description": (
+                        "profiles/*.yaml 이름. 생략하면 프로젝트 편 프로필(episode.profile), "
+                        "그것도 없으면 default 로 렌더한다."
+                    ),
+                },
                 "langs": {"type": "array", "items": {"type": "string"}, "description": "출력 언어(생략 시 대본의 모든 언어)"},
                 "dry_run": {"type": "boolean", "default": False, "description": "합성 없이 타임라인만 계산"},
                 "stills_only": {"type": "boolean", "default": False, "description": "장면 클립 대신 스틸만"},
