@@ -122,7 +122,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 완료 기준: TTS 일시 오류에 지수 백오프 재시도, 실패 시 반쪽 산출물 정리, `tts_cache` 상한이
               설정으로 존재한다(테스트 3개).
   - 검증: `python -m pytest tests/test_cached_sentence_tts.py -q -k "retry or cache"`
-- [ ] **P1-6** 문서 불일치 — MCP 도구 "4종" vs 실제 6종, HTTP 표에 엔드포인트 누락
+- [x] **P1-6** 문서 불일치 — MCP 도구 "4종" vs 실제 6종, HTTP 표에 엔드포인트 누락 — PR #14 · `a6c4c6d`
   - 대상: `docs/control-room-integration.md`, `docs/ui-ux-spec.md`
   - 완료 기준: MCP 도구 **6종**으로 표기, HTTP 표가 실제 엔드포인트 전부(당시 18개)를 담는다.
   - 검증: `grep -c "^| \`" docs/control-room-integration.md` + `python -m pytest tests/test_architecture_boundaries.py -q`
@@ -189,3 +189,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P0-5 tts-sync 패딩 일치 | #11 | `c97e6c4` | 2026-12-01 | 201 passed |
 | P0-1 ③ 문장 편집 저장·렌더 반영 | #12 | `e54f7c3` | 2026-12-01 | 203 passed |
 | P0-2 ② 소재 → 씬 asset·업로드 | #13 | `02077f5` | 2026-12-01 | 206 passed |
+| P1-6 문서 정정(도구 6종·엔드포인트 21개) | #14 | `a6c4c6d` | 2026-12-01 | 207 passed |
