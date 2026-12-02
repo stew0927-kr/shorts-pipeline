@@ -391,7 +391,7 @@ API 서버(`uvicorn src.server.app:app --port 8000`)를 켜면 자동으로 붙�
 | ① 주제·링크 | 주제·참고 링크·제목·언어·프로필 선택 → 편 생성(템플릿 1씬), **AI로 대본 뽑기**(규칙 플래너 5~6컷 → 대본 교체 후 ③으로) | `POST /api/projects`, `POST /api/projects/{id}/plan`, `GET /api/profiles` |
 | ② 소재 | 편 `assets/` 폴더의 실제 소재 카드(사진·영상 썸네일), **소재 올리기**(업로드), **이미 쓴 소재 숨기기** 토글, ‘쓰기’ = 고른 컷 `scenes[].asset` 에 연결·저장 | `GET /assets`, `POST /assets/{name}`, `GET /assets/file`, `PUT /projects/{id}/scenes/{scene_id}`, `GET/POST /assets/used` |
 | ③ 대본·음성 | **후킹 첫 문장 칩 3개**(원클릭 교체/되돌림), 1문장=1줄 에디터, 문장별 타임코드표(`start_s`·`end_s`·캐시 배지), **바뀐 문장만 재생성**, 에이전트/수동 JSON 주입. 줄 편집은 디바운스로 대본에 저장 | `PUT /projects/{id}/scenes/{scene_id}`, `POST /hook-chips`, `POST /tts-sync`(문장 16개 이상이면 `/tts-sync/jobs` 잡 + `GET /api/jobs/{id}` 폴링) |
-| ④ 자동편집 | 컷 길이(타임코드 반영·수정 저장), 렌더 모드·스틸만·BGM, 렌더 잡 진행률. 렌더는 ③에서 나눈 문장을 그대로 보낸다 | `POST /render`(`sentences`·`sentences_lang`), `GET /api/jobs?project_id=` |
+| ④ 자동편집 | 컷 길이(타임코드 반영·수정 저장), 렌더 모드·스틸만·BGM, 렌더 잡 진행률. 렌더는 ③에서 나눈 문장을 그대로 보낸다. `scene_ids[]` 로 고른 컷만 다시 렌더할 수 있다(파일명 `_partial_…`) | `POST /render`(`sentences`·`sentences_lang`), `GET /api/jobs?project_id=` |
 | ⑤ 썸네일·제목 | 제목(ko/en), 상단 제목 줄 수(1/2), 썸네일 씬, 저장 | `PUT /api/projects/{id}` |
 | ⑥ 내보내기 | 언어·BGM·드라이런, 렌더 잡 목록, 완료 표시 | `POST /render`, `PUT /episode` |
 

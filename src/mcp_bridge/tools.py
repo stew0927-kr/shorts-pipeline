@@ -112,6 +112,11 @@ TOOLS: list[dict[str, Any]] = [
                 "langs": {"type": "array", "items": {"type": "string"}, "description": "출력 언어(생략 시 대본의 모든 언어)"},
                 "dry_run": {"type": "boolean", "default": False, "description": "합성 없이 타임라인만 계산"},
                 "stills_only": {"type": "boolean", "default": False, "description": "장면 클립 대신 스틸만"},
+                "scene_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "고른 씬만 다시 렌더(부분 렌더). 예: [\"scene_02\", \"scene_03\"]. 생략하면 전체",
+                },
                 "mode": {"type": "string", "enum": ["auto", "pipeline", "mock"]},
             },
             "required": ["project_id"],

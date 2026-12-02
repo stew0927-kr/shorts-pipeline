@@ -99,6 +99,9 @@ class RenderIn(BaseModel):
     ``sentences``(씬 id -> 문장들)를 보내면 그 언어(``sentences_lang``, 생략 시 대본 기본 언어)의
     나레이션 대신 이 문장으로 합성·자막한다(스튜디오 ③ 의 사람이 나눈 문장).
 
+    ``scene_ids`` 를 보내면 그 씬만 다시 렌더한다(부분 렌더). 출력 파일명에 컷 목록이 붙어
+    전체 렌더 산출물을 덮지 않는다.
+
     자막 위치·원어 자막 블러는 ``subtitle_y``/``blur_original_subtitles``/``blur_box``
     또는 ``layout: {...}`` 로 보낸다. 보내면 프로젝트 저장값(``meta.control_room.render``)
     으로 남아 다음 렌더도 같은 자리에서 나온다.
@@ -118,6 +121,7 @@ class RenderIn(BaseModel):
     layout: dict[str, Any] | None = None
     sentences: dict[str, list[str]] | None = None
     sentences_lang: str | None = None
+    scene_ids: list[str] | None = None
 
 
 class EpisodeIn(BaseModel):
