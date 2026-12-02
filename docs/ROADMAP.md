@@ -164,8 +164,9 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: 저장소 루트
   - 완료 기준: 세 파일이 커밋되고 GitHub Actions 에서 `pytest` 가 돈다.
   - 검증: `gh run list -R stew0927-kr/shorts-pipeline --limit 3`
-  - 진행: `Dockerfile`·`.env.example`·`.dockerignore`·README 커밋 완료. **남은 것 = LICENSE(소유자 선택), 워크플로 커밋**
-    (GitHub App 에 `workflows` 권한이 없어 push 가 거부됨 — 사용자가 `.github/workflows/test.yml` 추가 또는 권한 부여 필요).
+  - 진행: `Dockerfile`·`.env.example`·`.dockerignore`·README 커밋 완료, **LICENSE = MIT 추가**(PR #28 · `bfceae7`).
+    **남은 것 = 워크플로 커밋** — GitHub App 에 `workflows` 권한이 없어 push 가 거부됨(사용자가 `.github/workflows/test.yml`
+    추가 또는 권한 부여 필요). 그 뒤 `gh run list` 로 Actions 실행을 확인하면 완료.
 - [ ] **P2-8** 옛 원격 브랜치·프로토타입 정리 — 확인 대기
   - 대상: 원격 4개(`feat/api-server`·`feat/script-planner`·`feat/studio-ui-foundation`·`feat/initial-pipeline`)
   - 완료 기준: main 에 병합 완료된 원격 브랜치만 지운다(`ui/prototype/` 은 디자인 출처로 유지).
