@@ -298,6 +298,38 @@ def test_cached_sentence_tts_is_an_adapter_not_an_orchestrator() -> None:
     assert not offenders, f"cached_sentence_tts 가 상위 층을 import 합니다: {offenders}"
 
 
+def test_video_provider_contract_and_registry_slot() -> None:
+    """외부 영상 생성 API 계약(P2-1): 인터페이스·레지스트리 자리가 코드와 문서에 있다."""
+    from src.providers.renderer import (
+        VIDEO_PROVIDERS,
+        VideoProvider,
+        VideoProviderRenderer,
+        VisualRenderer,
+    )
+
+    # 계약: 구현체는 generate_clip 하나만 채운다. 공급자 렌더러는 VisualRenderer 로 감싸진다.
+    assert VideoProvider.__abstractmethods__ == frozenset({"generate_clip"})
+    assert issubclass(VideoProviderRenderer, VisualRenderer)
+    assert VideoProviderRenderer.name == "video_api"
+    # 레지스트리 자리: 이름 -> VideoProvider 하위 클래스. 유료 어댑터는 여기에 꽂힌다.
+    assert isinstance(VIDEO_PROVIDERS, dict)
+    for name, cls in VIDEO_PROVIDERS.items():
+        assert issubclass(cls, VideoProvider), f"video:{name} 가 VideoProvider 를 상속하지 않습니다"
+        assert cls.name.strip().lower() == name, f"video:{name} 의 name 속성이 {cls.name!r} 입니다"
+        assert not getattr(cls, "__abstractmethods__", frozenset()), f"video:{name} 가 추상 메서드를 남겼습니다"
+
+    # 인터페이스 층(base.py)은 구체 엔진·상위 층을 모른다.
+    imports = _runtime_imports(ROOT / "src" / "providers" / "renderer" / "base.py")
+    forbidden = ("simple_card_renderer", "papercraft_adapter", "clip_kenburns_provider", "pipeline", "server")
+    offenders = [module for _, module in imports if any(token in module for token in forbidden)]
+    assert not offenders, f"renderer/base.py 가 금지된 층을 import 합니다: {offenders}"
+
+    # 문서에 계약 이름이 있어야 어댑터 작성자가 찾을 수 있다.
+    doc = ARCH_DOC.read_text(encoding="utf-8")
+    assert "VideoProvider" in doc
+    assert "VIDEO_PROVIDERS" in doc
+
+
 def test_architecture_doc_lists_every_module() -> None:
     """구조 문서가 모든 모듈을 나열한다(새 파일을 만들면 지도를 같이 고친다)."""
     assert ARCH_DOC.is_file(), "docs/ARCHITECTURE.md 가 없습니다"

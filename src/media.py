@@ -290,6 +290,26 @@ def still_to_clip(
     return out
 
 
+def clip_to_still(clip: str | Path, out: str | Path, *, at_s: float = 0.0) -> Path:
+    """클립에서 한 프레임을 뽑아 스틸(PNG)로 저장한다.
+
+    영상 생성 API 처럼 클립만 돌려주는 공급자도 프리뷰용 스틸이 필요하다
+    (``VideoProviderRenderer`` 가 ``SceneRender.still_path`` 를 채울 때 쓴다).
+    """
+    clip, out = Path(clip), Path(out)
+    if not clip.exists():
+        raise MediaError(f"파일이 없습니다: {clip}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    args: list[str] = []
+    if at_s and float(at_s) > 0:
+        args += ["-ss", f"{float(at_s):.3f}"]
+    args += ["-i", str(clip), "-frames:v", "1", "-update", "1", str(out)]
+    run_ffmpeg(args)
+    if not out.exists():
+        raise MediaError(f"클립에서 스틸을 뽑지 못했습니다: {clip}")
+    return out
+
+
 def silence_wav(out: str | Path, duration_s: float, *, sample_rate: int = 48000, channels: int = 2) -> Path:
     """무음 WAV 생성(테스트·오프라인 프리뷰용)."""
     out = Path(out)

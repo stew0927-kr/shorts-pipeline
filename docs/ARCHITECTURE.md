@@ -130,7 +130,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/__main__.py` | ⑦ | `python -m src` → `cli.main()` |
 | `src/models.py` | ① | 모든 단계가 공유하는 데이터 계약(4절) |
 | `src/subtitles.py` | ② | 자막 큐 분할, 자막 폭/타임코드(순수 함수, ffmpeg 불필요) |
-| `src/media.py` | ② | ffmpeg/ffprobe 탐색, 길이 측정, 스틸→켄번즈 클립, 무음 WAV |
+| `src/media.py` | ② | ffmpeg/ffprobe 탐색, 길이 측정, 스틸→켄번즈 클립, 클립→스틸(첫 프레임), 무음 WAV |
 | `src/profile.py` | ③ | `profiles/*.yaml` 로딩(`extends` 병합), 채널 컨셉 필드(`sourcing_mode`·`visual_renderer`·`planner_tone`·`tts_default_speed`·`layout`), 색 유틸(hex↔ASS), 프로필 요약 목록 |
 | `src/pipeline.py` | ⑥ | 빌드 순서만: TTS → 길이 → 자막 큐 → 렌더 → 합성 → `BuildResult` |
 | `src/cli.py` | ⑦ | `build` / `inspect` / `voices` / `profiles` 명령 |
@@ -144,7 +144,8 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/providers/tts/silent_provider.py` | ⑤ | 오프라인 무음(테스트/CI/드라이런) |
 | `src/providers/tts/cached_sentence_tts.py` | ⑤ | 문장별 `sha256(text+voice+speed)` 오디오 캐시, 부분 재생성, 타임코드(`TTSSyncResult`) — 안쪽 엔진은 레지스트리로 감싼다 |
 | `src/providers/renderer/__init__.py` | ④⑤ | 렌더러 레지스트리(`create_renderer`, `renderer_names`) |
-| `src/providers/renderer/base.py` | ④ | `VisualRenderer` 인터페이스 + 스틸→클립 기본 구현 |
+| `src/providers/renderer/base.py` | ④ | `VisualRenderer` 인터페이스 + 스틸→클립 기본 구현, 외부 영상 생성 계약(`VideoProvider`·`VideoPrompt`·`VideoClip`·`build_video_prompt`) |
+| `src/providers/renderer/video_provider_renderer.py` | ⑤ | `VideoProvider`(프롬프트→클립)를 파이프라인 렌더러로 감싸는 어댑터 — 클립 첫 프레임을 스틸로 뽑아 `SceneRender` 로 |
 | `src/providers/renderer/simple_card_renderer.py` | ⑤ | Pillow 종이 카드 테스트 컷 |
 | `src/providers/renderer/clip_kenburns_provider.py` | ⑤ | 키 없이 FFmpeg 만으로 움직이는 컷: 정지 이미지 줌·패닝(zoompan), 찍힌 클립 자르기+9:16, 소재 없으면 카드 그림 위에 같은 움직임 |
 | `src/providers/renderer/papercraft_adapter.py` | ⑤ | xikhar/papercraft `capture.py` 연동, 카메라 패닝·레이어 흔들림(`motion`) 전달, 폴백/실패 계약과 `contract()` 상태 요약 |
@@ -180,6 +181,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `tests/test_hook_chips.py` | — | 톤별 템플릿(ko/en)·모르는 톤 폴백·주입 후보 정규화/중복·프로필↔톤 연결 |
 | `tests/test_phase3_offline_render.py` | — | 자막 좌표 변환·`.ass` \pos/MarginV·블러 필터 문자열·배치 우선순위·clip_kenburns 실제 mp4 모션(해상도/길이/프레임 차이)·블러가 실제 영상 띠 대비를 줄이는지·API 저장/400·MCP 후킹 칩/tts-sync |
 | `tests/test_architecture_boundaries.py` | — | 레이어 경계(계약 위치·구체 엔진 import·규칙 중복·서버 지연 import·문서 최신성) 가드 |
+| `tests/test_video_provider.py` | — | 외부 영상 생성 계약(`VideoProvider`)·프롬프트 조립·가짜 공급자→`SceneRender`·레지스트리 등록 규칙 |
 
 `ui/` 는 파이썬 코드가 아니라 정적 파일이지만, 화면 하나가 API 한 묶음을 그대로 씁니다.
 
@@ -231,6 +233,54 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 폴백 계약: 렌더러가 다른 렌더러로 대신 그리면 `SceneRender.requested_renderer`(원래 요청)와
 `fallback_reason`(사유)을 채웁니다. 파이프라인은 **이 두 필드만** 보고 경고를 남기므로,
 `meta` 안의 어댑터별 키(`papercraft_error` 등)에 오케스트레이션이 결합되지 않습니다.
+
+### 외부 영상 생성 API 계약 (P2-1)
+
+지금 렌더러는 "스틸 → 켄번즈 클립"이 기본 전제입니다. 텍스트→영상 API(Runway·Pika·Veo 등)처럼
+**클립만 돌려주는 엔진**을 붙일 자리를 `src/providers/renderer/base.py` 에 계약으로 두었습니다.
+실제 유료 API 는 키·결제가 필요하므로 어댑터는 넣지 않고 계약·레지스트리·테스트만 둡니다.
+
+```
+RenderRequest ──build_video_prompt──> VideoPrompt (장면 visual + mood + 길이·화면·fps·옵션)
+                                        │  VideoProvider.generate_clip(prompt, out_path)
+                                        ▼
+                                     VideoClip(path, provider, model, duration_s, meta)
+                                        │  VideoProviderRenderer.render
+                                        ▼
+                     SceneRender(clip_path, still_path=첫 프레임, renderer="video_api:<공급자>")
+```
+
+| 이름 | 위치 | 역할 |
+|---|---|---|
+| `VideoPrompt` | `providers/renderer/base.py` | 장면 프롬프트 규격(`prompt`, `negative_prompt`, `duration_s`, `size`, `fps`, `lang`, `seed`, `options`). 공급자와 무관 |
+| `VideoClip` | 같음 | 공급자 응답 규격(`path`, `provider`, `model`, `duration_s`, `meta`) |
+| `VideoProvider` | 같음 | 어댑터 인터페이스 — `name` / `available()` / `generate_clip()` 하나만 구현 |
+| `build_video_prompt` | 같음 | `RenderRequest` → `VideoPrompt`. `visual` → `heading` → `narration` 순, `mood` 는 촬영 지시로, 길이는 1~60초로 자름 |
+| `VIDEO_PROVIDERS` | `providers/renderer/__init__.py` | **레지스트리 자리**: 이름 → `VideoProvider` 클래스. 비어 있어도 정상 |
+| `create_video_renderer` | 같음 | 공급자를 `VideoProviderRenderer`(=`VisualRenderer`)로 감싼다 |
+| `VideoProviderRenderer` | `providers/renderer/video_provider_renderer.py` | `render()` 만 구현(스틸 전용 `render_still()` 은 명시적 오류). ffmpeg 가 있으면 클립 첫 프레임을 `.png` 로 뽑아 `still_path` 에 넣는다 |
+
+새 공급자를 붙이는 방법(키·결제 없이 테스트까지):
+
+```python
+# src/providers/renderer/my_video_api.py
+from .base import VideoClip, VideoPrompt, VideoProvider
+
+class MyVideoProvider(VideoProvider):
+    name = "my_video_api"
+    def generate_clip(self, prompt: VideoPrompt, out_path): ...  # 자기 API 호출
+
+# 등록
+from src.providers.renderer import register_video_provider
+register_video_provider(MyVideoProvider)
+
+# 사용(파이프라인 코드 수정 없음)
+from src.providers.renderer import create_video_renderer
+renderer = create_video_renderer('my_video_api', {'api_key': '...', 'provider_options': {'model': '...'}})
+```
+
+`python -m pytest tests/test_video_provider.py tests/test_architecture_boundaries.py -q` 로
+프롬프트 조립·계약 오류 매핑·레지스트리 규칙이 검증됩니다(가짜 공급자 사용, API 키 불필요).
 
 ### 화면 배치 계약 (Phase 3에서 추가)
 
