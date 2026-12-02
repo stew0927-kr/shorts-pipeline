@@ -207,7 +207,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `LocalizedText` | 대본/계획서 JSON, 플래너 | 전 단계 | `{lang: 문장}`, `resolve(lang)` 폴백 규칙 |
 | `SceneSpec` | `StoryScript.from_dict` | pipeline, renderer, server | `id`, `narration`, `heading`, `visual`, `asset`, `duration_hint_s`, `mood`, `transition`, `extras` |
 | `StoryScript` | 대본 JSON / 플래너 plan | pipeline, cli, server, mcp | `slug`, `title`, `default_lang`, `scenes[]`, `bgm`, `meta` |
-| `RenderRequest` | `pipeline` (`from_profile`) | `VisualRenderer` 구현체 | `scene`, `lang`, `duration_s`, `size`, `fps`, `palette`, `options`, `subtitle_y`, `blur_original_subtitles`, `blur_box` |
+| `RenderRequest` | `pipeline` (`from_profile`) | `VisualRenderer` 구현체 | `scene`, `lang`, `duration_s`, `size`, `fps`, `palette`(계획서>프로필), `options`, `subtitle_y`, `blur_original_subtitles`, `blur_box` |
 | `WordTiming` | TTS 공급자 | `subtitles` | `word`, `start_s`, `end_s` |
 | `NarrationTrack` | TTS 공급자 | pipeline, composer | `duration_s`, `audio_path`, `words`, `voice`, `provider` |
 | `SubtitleCue` | `subtitles.split_cues` | composer(.ass), `BuildResult` | `start_s`, `end_s`, `text` |
@@ -283,6 +283,27 @@ renderer = create_video_renderer('my_video_api', {'api_key': '...', 'provider_op
 
 `python -m pytest tests/test_video_provider.py tests/test_architecture_boundaries.py -q` 로
 프롬프트 조립·계약 오류 매핑·레지스트리 규칙이 검증됩니다(가짜 공급자 사용, API 키 불필요).
+
+### 계획서 팔레트·오디오 (P2-3)
+
+`POST /api/projects/{id}/plan` 이 저장한 계획서 요약은 `story.json` 의
+`meta.control_room.plan` 에 있다(`models.plan_from_meta`). 렌더는 이 값을 이렇게 쓴다.
+
+| 계획서 필드 | 렌더에서 하는 일 | 근거 |
+|---|---|---|
+| `palette.colors` | **프로필 palette 보다 우선**해 `RenderRequest.palette` 로 전달 | `models.resolve_render_palette` (서버 미러 `schema.resolve_render_palette`) |
+| `audio` (BGM 설명·BPM·SFX 큐) | 파일이 없어 렌더에 넣지 않고 `BuildResult.warnings` 에 한 줄 | `models.plan_audio_note` |
+| `warnings` | 계획서를 적용할 때 `POST /plan` 응답에 그대로 | `src/server/planning.py` |
+
+우선순위: **계획서 팔레트 > 프로필 `palette` > `DEFAULT_PALETTE`**. 계획서 팔레트가 프로필 색을
+실제로 바꿨을 때만 경고를 남기고(같은 색이면 조용히), 바뀐 역할 수를 적는다.
+
+계획서 JSON(`plan@1`)을 대본으로 그대로 읽어도 팔레트를 잃지 않는다 — `StoryScript.from_dict` 가
+최상위 `palette`/`audio`(매핑일 때)를 `meta.control_room.plan` 으로 옮기고, 서버 `normalize_story` 도
+같은 규칙을 따른다(경계 테스트가 둘을 비교). 그래서 `python -m src.cli build --script plan.json` 도
+계획서 팔레트를 쓴다.
+실제 BGM 은 대본 `bgm`(파일 경로) 또는 `--bgm` 으로 지정한다 — 계획서 `audio` 는 연출 지시문이다.
+계획서가 없는 예전 `story.json` 은 이전과 똑같이 프로필 팔레트로 렌더된다.
 
 ### 화면 배치 계약 (Phase 3에서 추가)
 

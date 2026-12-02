@@ -27,7 +27,10 @@ from .models import (
     SubtitleCue,
     SubtitleLayout,
     lang_primary,
+    plan_audio_note,
+    plan_from_meta,
     render_layout_from_meta,
+    resolve_render_palette,
 )
 from .profile import Profile
 from .providers.renderer import VisualRenderer, create_renderer
@@ -145,6 +148,15 @@ def build_language(
     bgm, bgm_warnings = _resolve_bgm(options.bgm, script, lang)
     warnings.extend(bgm_warnings)
 
+    # 계획서(P2-2) 팔레트는 그 대본을 위해 만든 색이므로 프로필 색보다 우선하고,
+    # audio 는 서술 정보라 실제 파일이 없어 "넣지 않았다"는 경고를 남긴다.
+    plan_meta = plan_from_meta(script.meta)
+    render_palette, palette_warnings = resolve_render_palette(profile.palette_with_defaults(), plan_meta)
+    warnings.extend(palette_warnings)
+    audio_note = plan_audio_note(plan_meta)
+    if audio_note:
+        warnings.append(audio_note)
+
     plans: list[ScenePlan] = []
     offset = 0.0
     overrides = _text_overrides_for(options, lang)
@@ -231,6 +243,7 @@ def build_language(
                 make_clip=options.make_clips,
                 subtitle_text=plan.text,
                 layout=layout,
+                palette=render_palette,
             )
             for index, plan in enumerate(plans)
         ]

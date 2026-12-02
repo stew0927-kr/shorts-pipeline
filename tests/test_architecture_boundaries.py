@@ -330,6 +330,65 @@ def test_video_provider_contract_and_registry_slot() -> None:
     assert "VIDEO_PROVIDERS" in doc
 
 
+def test_server_mirrors_plan_palette_rules() -> None:
+    """계획서 팔레트 규칙(P2-3)이 계약(models)과 서버(schema)에서 같은지."""
+    from src import models
+    from src.server import schema
+
+    assert schema.PLAN_META_KEY == models.PLAN_META_KEY
+    assert schema.PALETTE_ROLES == models.PALETTE_ROLES
+
+    metas = (
+        None,
+        {},
+        {"control_room": {}},
+        {"control_room": {"plan": None}},
+        {"control_room": {"plan": {"palette": {"name": "deep", "colors": {"page": "#101820"}}}}},
+        {"control_room": {"render": {"subtitle_y": 0.5}}},
+    )
+    for meta in metas:
+        assert schema.plan_from_meta(meta) == models.plan_from_meta(meta), meta
+
+    plans = (
+        None,
+        {},
+        {"palette": None},
+        {"palette": {"name": "deep", "colors": {"page": "#101820", "ink": "#FEFEFE", "nope": "#000000"}}},
+        {"palette": {"page": "#101820", "ink": "not-a-color"}},
+        {"palette": {"name": "deep", "colors": {"page": "#fff"}}},
+    )
+    for plan in plans:
+        assert schema.plan_palette_name(plan) == models.plan_palette_name(plan), plan
+        assert schema.plan_palette_colors(plan) == models.plan_palette_colors(plan), plan
+
+    bases = ({}, {"page": "#ffffff", "ink": "#000000"}, {"page": "#101820"})
+    for base in bases:
+        for plan in plans:
+            assert schema.resolve_render_palette(base, plan) == models.resolve_render_palette(base, plan), (base, plan)
+
+    # 계획서를 그대로 대본으로 읽을 때 팔레트를 보존하는 규칙도 같다.
+    assert models.PLAN_META_KEY == schema.PLAN_META_KEY
+    story_samples = (
+        {"title": "x", "scenes": [{"narration": "한 장면."}]},
+        {
+            "title": "x",
+            "palette": {"name": "deep", "colors": {"page": "#101820"}},
+            "audio": {"preset": "deep", "tempo_bpm": 48},
+            "warnings": ["경고"],
+            "scenes": [{"narration": "한 장면."}],
+        },
+        {"title": "x", "palette": "greek_olympus", "scenes": [{"narration": "한 장면."}]},
+        {
+            "title": "x",
+            "palette": {"name": "ignored"},
+            "meta": {"control_room": {"plan": {"palette": {"name": "kept"}}}},
+            "scenes": [{"narration": "한 장면."}],
+        },
+    )
+    for raw in story_samples:
+        assert models.StoryScript.from_dict(raw).meta == schema.normalize_story(raw).get("meta", {}), raw
+
+
 def test_architecture_doc_lists_every_module() -> None:
     """구조 문서가 모든 모듈을 나열한다(새 파일을 만들면 지도를 같이 고친다)."""
     assert ARCH_DOC.is_file(), "docs/ARCHITECTURE.md 가 없습니다"

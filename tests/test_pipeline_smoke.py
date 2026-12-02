@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
 from src.composer.ffmpeg_composer import FFmpegComposer, ass_time, display_width, wrap_cue_text
 from src.media import has_ffmpeg, probe_duration
 from src.models import (
+    ComposeArtifacts,
     LocalizedText,
     NarrationTrack,
     SceneRender,
@@ -488,6 +489,68 @@ class BgmResolutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class PlanPaletteRenderTests(unittest.TestCase):
+    """P2-3: story.json 의 meta.control_room.plan 팔레트가 렌더러 요청까지 간다."""
+
+    class _CaptureRenderer:
+        name = "capture"
+
+        def __init__(self, still: Path) -> None:
+            self.still = still
+            self.requests: list = []
+
+        def prepare(self, requests) -> None:
+            self.requests = list(requests)
+
+        def render(self, request):
+            return SceneRender(
+                scene_id=request.scene.id,
+                lang=request.lang,
+                duration_s=request.duration_s,
+                still_path=self.still,
+                renderer=self.name,
+            )
+
+    class _NullComposer:
+        name = "null"
+
+        def compose(self, renders, tracks, cues, out_path, **kwargs):
+            Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(out_path).write_bytes(b"rendered")
+            return ComposeArtifacts(output_path=Path(out_path))
+
+    def test_plan_palette_reaches_render_request(self) -> None:
+        plan_colors = {"page": "#101820", "ink": "#fefefe"}
+        script = StoryScript.from_dict(
+            {
+                "title": "팔레트 테스트",
+                "scenes": [{"narration": "한 장면만 있는 대본."}],
+                "meta": {"control_room": {"plan": {"palette": {"name": "deep", "colors": plan_colors}}}},
+            }
+        )
+        profile = tiny_profile(load_profile("myth_papercraft"))
+        with tempfile.TemporaryDirectory() as tmp:
+            still = Path(tmp) / "still.png"
+            still.write_bytes(b"\x89PNG\r\n\x1a\n")
+            renderer = self._CaptureRenderer(still)
+            result = build_language(
+                script,
+                profile,
+                "ko",
+                tts=create_tts("silent"),
+                renderer=renderer,
+                composer=self._NullComposer(),
+                options=BuildOptions(
+                    work_dir=Path(tmp) / "build", out_dir=Path(tmp) / "output", log=lambda _m: None
+                ),
+            )
+        self.assertTrue(renderer.requests, "렌더 요청이 만들어지지 않았습니다")
+        request = renderer.requests[0]
+        self.assertEqual(request.palette["page"], plan_colors["page"])
+        self.assertEqual(request.palette["ink"], plan_colors["ink"])
+        self.assertIn("계획서 팔레트 'deep' 를 렌더에 적용했습니다", "\n".join(result.warnings))
 
 
 class FailingBuildTests(unittest.TestCase):

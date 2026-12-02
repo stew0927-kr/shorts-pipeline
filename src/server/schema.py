@@ -72,6 +72,79 @@ DEFAULT_BLUR_BOX = {
     "strength": 24.0,
 }
 
+# ---------------------------------------------------------------------------
+# 계획서 팔레트(P2-3) — ``src.models`` 와 같은 규칙이어야 한다
+# ---------------------------------------------------------------------------
+#: 계획서가 저장되는 자리(``story.json`` -> ``meta.control_room.plan``).
+PLAN_META_KEY = "plan"
+PALETTE_ROLES = (
+    "page",
+    "page_dark",
+    "ground_light",
+    "ground_dark",
+    "subject",
+    "subject_dark",
+    "accent",
+    "accent_alt",
+    "ink",
+    "edge_light",
+    "haze",
+    "leak",
+    "key_light",
+)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def plan_from_meta(meta: Any) -> dict[str, Any] | None:
+    """``meta.control_room.plan`` (계획서 또는 요약)을 꺼낸다(없으면 None)."""
+    if not isinstance(meta, Mapping):
+        return None
+    control = meta.get(CONTROL_ROOM_NAMESPACE)
+    if not isinstance(control, Mapping):
+        return None
+    raw = control.get(PLAN_META_KEY)
+    return dict(raw) if isinstance(raw, Mapping) else None
+
+
+def plan_palette_name(plan: Any) -> str:
+    """계획서 팔레트 프리셋 이름(없으면 빈 문자열)."""
+    if not isinstance(plan, Mapping):
+        return ""
+    palette = plan.get("palette")
+    if not isinstance(palette, Mapping):
+        return ""
+    return str(palette.get("name") or "").strip()
+
+
+def plan_palette_colors(plan: Any) -> dict[str, str]:
+    """계획서 팔레트에서 렌더러가 아는 역할 키 + 올바른 hex 만 꺼낸다."""
+    if not isinstance(plan, Mapping):
+        return {}
+    palette = plan.get("palette")
+    if not isinstance(palette, Mapping):
+        return {}
+    colors: Mapping[str, Any] = palette.get("colors") if isinstance(palette.get("colors"), Mapping) else palette
+    found: dict[str, str] = {}
+    for role in PALETTE_ROLES:
+        value = colors.get(role)
+        if isinstance(value, str) and _HEX_COLOR_RE.match(value.strip()):
+            found[role] = value.strip()
+    return found
+
+
+def resolve_render_palette(profile_palette: Any, plan: Any) -> tuple[dict[str, str], list[str]]:
+    """렌더 팔레트 = 프로필 색 + 계획서 색(계획서 우선) + 적용 경고."""
+    merged = {str(key): str(value) for key, value in dict(profile_palette or {}).items()}
+    colors = plan_palette_colors(plan)
+    if not colors:
+        return merged, []
+    changed = [role for role, value in colors.items() if merged.get(role) != value]
+    merged.update(colors)
+    if not changed:
+        return merged, []
+    name = plan_palette_name(plan) or "custom"
+    return merged, [f"계획서 팔레트 '{name}' 를 렌더에 적용했습니다(프로필 색 {len(changed)}개 대체)."]
+
 #: 씬 확장 필드로 넘기면 안 되는 예약 키. ``src.models.SCENE_KNOWN_KEYS`` 와 같은 목록이며,
 #: 두 벌이 어긋나지 않는지는 ``tests/test_architecture_boundaries.py`` 가 검사한다.
 #: (서버는 파이프라인 패키지 없이도 떠야 해서 models 를 import 하지 않는다.)
@@ -605,6 +678,20 @@ def normalize_story(raw: Any, *, project_id: str | None = None) -> dict[str, Any
         raise StoryValidationError("meta 는 객체여야 합니다.")
     if meta_raw:
         story["meta"] = dict(meta_raw)
+
+    # 계획서(plan@1)를 그대로 저장했을 때도 팔레트를 잃지 않게 계획서 자리로 옮긴다
+    # (``src.models.StoryScript.from_dict`` 와 같은 규칙).
+    inline_plan: dict[str, Any] = {
+        key: raw[key] for key in ("palette", "audio") if isinstance(raw.get(key), Mapping)
+    }
+    if isinstance(raw.get("warnings"), list):
+        inline_plan["warnings"] = list(raw["warnings"])
+    meta = dict(story.get("meta") or {})
+    control = dict(meta.get(CONTROL_ROOM_NAMESPACE) or {})
+    if inline_plan and not isinstance(control.get(PLAN_META_KEY), Mapping):
+        control[PLAN_META_KEY] = inline_plan
+        meta[CONTROL_ROOM_NAMESPACE] = control
+        story["meta"] = meta
     return story
 
 
