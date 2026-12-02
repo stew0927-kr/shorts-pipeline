@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 0/8** — PR #9~#20 병합 · `227 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 2/8** — PR #9~#22 병합 · `238 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -140,7 +140,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: `src/providers/renderer/base.py`
   - 완료 기준: 장면 프롬프트 → 클립 계약(`VideoProvider`)과 레지스트리 자리가 문서·코드로 존재한다.
   - 검증: `python -m pytest tests/test_architecture_boundaries.py -q`
-- [ ] **P2-2** 대본 기획(planner)이 API·MCP·UI 에 없다 (CLI 전용)
+- [x] **P2-2** 대본 기획(planner)이 API·MCP·UI 에 없다 (CLI 전용) — PR #22 · `78d9ea9`
   - 대상: `src/planner/*`, `src/server/app.py`, `src/mcp_bridge/tools.py`, `ui/studio.js` ①
   - 완료 기준: `POST /api/projects/{id}/plan`(또는 `shorts_plan_script`)과 ①의 "AI로 대본 뽑기"가 동작한다.
   - 검증: `python -m pytest tests/test_planner_smoke.py tests/test_episode_api.py -q -k plan`
@@ -198,3 +198,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P1-9 자막 '2줄 + 고아 1줄' 균등 재분배 | #19 | `c99241e` | 2026-12-02 | 227 passed |
 | 스튜디오 '취소됨' 잡 상태 표시(P0-4 후속) | #20 | `39ddba0` | 2026-12-02 | 227 passed |
 | P2-1 외부 영상 생성 계약·레지스트리 자리 | #21 | `3dfcbfe` | 2026-12-02 | 233 passed |
+| P2-2 대본 기획 API·MCP·① UI | #22 | `78d9ea9` | 2026-12-02 | 238 passed · 계획서는 meta.control_room.plan |
