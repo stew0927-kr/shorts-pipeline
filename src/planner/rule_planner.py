@@ -25,7 +25,7 @@ from .contract import (
     target_duration_from,
 )
 from .plan import finalize_plan, validate_plan
-from .text import clean_phrase, cta_is_redundant, localized_subject, normalize_languages, stable_pick
+from .text import clean_phrase, cta_is_redundant, josa, localized_subject, normalize_languages, stable_pick
 from .palette import Palette, resolve_palette
 
 
@@ -116,6 +116,10 @@ class RulePlanner(PlannerProvider):
                     subject_en=subjects["en"],
                     Subject_en=_capitalize(subjects["en"]),
                     motif=palette.localize(motif, lang if lang in templates.SUPPORTED_LANGUAGES else "en"),
+                    motif_ga=josa(
+                        palette.localize(motif, lang if lang in templates.SUPPORTED_LANGUAGES else "en"),
+                        "이/가",
+                    ),
                     motif_en=motif.get("en", ""),
                     motif_en_cap=_capitalize(motif.get("en", "")),
                     series=series.get(lang) or series["en"],
