@@ -331,6 +331,70 @@ def test_tts_sync_errors(client: TestClient) -> None:
     assert bad_speed.status_code == 400 and "speed" in bad_speed.text
 
 
+def _wait_tts_job(client: TestClient, job_id: str, timeout_s: float = 10.0) -> dict:
+    """tts-sync 잡이 끝날 때까지 폴링한다(silent inner 는 보통 1초 안)."""
+    import time
+
+    deadline = time.time() + timeout_s
+    job: dict = {}
+    while time.time() < deadline:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in ("succeeded", "failed", "cancelled", "unavailable"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"tts-sync 잡이 {timeout_s}초 안에 끝나지 않았습니다: {job}")
+
+
+def test_tts_sync_job_returns_timecodes_and_leaves_story(client: TestClient, store: ProjectStore) -> None:
+    """P2-5: 긴 대본은 잡으로 돌리고, 결과는 GET /api/jobs/{id} 로 받는다."""
+    _create(client)
+    before = json.loads(store.story_path("promo-demo").read_text(encoding="utf-8"))
+
+    accepted = client.post("/api/projects/promo-demo/tts-sync/jobs", json={"inner": "silent"})
+    assert accepted.status_code == 202, accepted.text
+    body = accepted.json()
+    assert body["kind"] == "tts_sync" and body["status"] == "queued"
+    assert body["poll_url"] == f"/api/jobs/{body['job_id']}"
+
+    job = _wait_tts_job(client, body["job_id"])
+    assert job["status"] == "succeeded", job
+    assert job["kind"] == "tts_sync"
+    assert job["progress"] == 100
+    result = job["result"]
+    assert len(result["scenes"]) == 2
+    assert result["total_duration_s"] > 0
+    assert result["inner_provider"] == "silent"
+    assert "타임코드" in job["message"]
+
+    # 대본은 그대로다(타임코드는 잡 결과로만).
+    after = json.loads(store.story_path("promo-demo").read_text(encoding="utf-8"))
+    assert after["scenes"] == before["scenes"]
+
+    # 잡 목록은 kind 로 갈린다(스튜디오 렌더 목록에 tts 잡이 섞이지 않는다).
+    tts_jobs = client.get("/api/jobs", params={"project_id": "promo-demo", "kind": "tts_sync"}).json()["jobs"]
+    assert [item["job_id"] for item in tts_jobs] == [body["job_id"]]
+    assert client.get("/api/jobs", params={"project_id": "promo-demo", "kind": "render"}).json()["count"] == 0
+    # 동기 경로도 그대로 동작한다.
+    assert client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).status_code == 200
+
+
+def test_tts_sync_job_reports_failures_as_job_status(client: TestClient) -> None:
+    _create(client)
+    assert client.post("/api/projects/nope/tts-sync/jobs", json={}).status_code == 404
+
+    accepted = client.post("/api/projects/promo-demo/tts-sync/jobs", json={"inner": "no_such_engine"})
+    assert accepted.status_code == 202
+    failed = _wait_tts_job(client, accepted.json()["job_id"])
+    assert failed["status"] == "failed"
+    assert "no_such_engine" in (failed["error"] or "")
+    assert "엔진" in (failed["message"] or "")
+
+    bad_profile = client.post("/api/projects/promo-demo/tts-sync/jobs", json={"inner": "silent", "profile": "no_brand"})
+    denied = _wait_tts_job(client, bad_profile.json()["job_id"])
+    assert denied["status"] == "failed"
+    assert "프로필" in (denied["error"] or "")
+
+
 def test_tts_sync_uses_episode_profile_speed(client: TestClient) -> None:
     _create(client, profile="product_promo")
     body = client.post("/api/projects/promo-demo/tts-sync", json={"inner": "silent"}).json()

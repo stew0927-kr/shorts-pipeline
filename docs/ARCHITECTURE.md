@@ -66,7 +66,7 @@ projects/{id}/story.json
         ├─ POST /api/projects/{id}/hook-chips   planner.hooks
         │     규칙 템플릿(톤별) + 사람/에이전트가 준 후보 → HookChipResult (항상 3개)
         │
-        ├─ POST /api/projects/{id}/tts-sync     providers/tts/cached_sentence_tts
+        ├─ POST /api/projects/{id}/tts-sync[/jobs]  providers/tts/cached_sentence_tts
         │     문장별 sha256 캐시 → SentenceTiming[] / SceneTiming[] → TTSSyncResult
         │     (장면 duration_hint_s 가 있으면 컷 길이를 그만큼 늘린다)
         │
@@ -168,8 +168,9 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/server/app.py` | ⑦ | FastAPI 앱 팩토리(프로젝트 CRUD·편 상태·소재 필터·tts-sync·후킹 칩·프로필 목록·렌더 잡) |
 | `src/server/schema.py` | ⑦ | `story.json` 정규화·검증 + 편 상태/소재 키 규칙(models 와 같은 규칙을 따로 보관) |
 | `src/server/store.py` | ⑦ | `projects/` JSON 저장소(원자적 쓰기, `story.json` 단일 진실, `used_assets.json` 기록) |
-| `src/server/jobs.py` | ⑦ | 백그라운드 렌더 잡 큐(`JobRegistry`, `RenderRunner`) |
+| `src/server/jobs.py` | ⑦ | 백그라운드 렌더 잡 큐(`JobRegistry` — `kind` 로 render/tts_sync 구분, `RenderRunner`) |
 | `src/server/tts_sync.py` | ⑦ | 대본 → `SceneText` → 문장 타임코드 어댑터(파이프라인은 함수 안에서만 import) |
+| `src/server/tts_jobs.py` | ⑦ | tts-sync 비동기 잡 러너(`kind="tts_sync"`) — 렌더 잡과 같은 `JobRegistry` 공유, 결과는 잡 `result` |
 | `src/server/planning.py` | ⑦ | 대본 기획 어댑터 — 편 주제 → `src.planner` 계획서 → (기본) `story.json` 교체·`meta.control_room.plan` 기록(플래너는 함수 안에서만 import) |
 | `src/mcp_bridge/__init__.py` | ⑦ | MCP 브릿지 공개 API |
 | `src/mcp_bridge/__main__.py` | ⑦ | stdio MCP 서버 진입점 |

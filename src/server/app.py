@@ -17,7 +17,8 @@
     GET    /api/projects/{id}/assets        프로젝트 assets/ 폴더의 소재 파일 목록
     POST   /api/projects/{id}/assets/{name} 소재 파일 업로드(본문 = 파일 바이트)
     GET    /api/projects/{id}/assets/file   소재 파일 내용(미리보기, ?path=assets/x.mp4)
-    POST   /api/projects/{id}/tts-sync     문장별 TTS 재합성 + 타임코드
+    POST   /api/projects/{id}/tts-sync     문장별 TTS 재합성 + 타임코드 (동기)
+    POST   /api/projects/{id}/tts-sync/jobs 문장별 TTS 재합성 잡 등록 -> job_id (비동기)
     POST   /api/projects/{id}/plan         대본 기획(플래너) → 계획서·대본 반영
     POST   /api/projects/{id}/hook-chips   첫 문장 후킹 후보(규칙/직접 주입)
     GET    /api/profiles                   프로필 목록(선택 드롭다운)
@@ -48,6 +49,7 @@ from .jobs import MODE_AUTO, MODES, JobRegistry, RenderRunner
 from .planning import PlannerUnavailable, plan_project
 from .schema import DEFAULT_PROFILE, StoryValidationError
 from .store import ProjectExists, ProjectNotFound, ProjectStore
+from .tts_jobs import TtsSyncRunner
 from .tts_sync import EngineUnavailable, PipelineFeatureUnavailable, sync_project
 
 PROJECTS_DIR_ENV = "SHORTS_PROJECTS_DIR"
@@ -272,6 +274,7 @@ def create_app(
     store = store or ProjectStore()
     registry = JobRegistry(store=store)
     runner = runner or RenderRunner(store, registry=registry)
+    tts_runner = TtsSyncRunner(store, registry=registry)
 
     app = FastAPI(
         title="shorts-pipeline API",
@@ -280,6 +283,7 @@ def create_app(
     )
     app.state.store = store
     app.state.runner = runner
+    app.state.tts_runner = tts_runner
 
     app.add_middleware(
         CORSMiddleware,
@@ -452,6 +456,17 @@ def create_app(
             sentences=body.get("sentences"),
         )
 
+    @app.post("/api/projects/{project_id}/tts-sync/jobs", status_code=202, summary="문장별 TTS 재합성 잡 등록(비동기)")
+    def tts_sync_job(project_id: str, payload: TTSSyncIn | None = None) -> dict[str, Any]:
+        job = tts_runner.submit(project_id, _payload(payload))
+        return {
+            "job_id": job["job_id"],
+            "project_id": job["project_id"],
+            "kind": job.get("kind"),
+            "status": job["status"],
+            "poll_url": f"/api/jobs/{job['job_id']}",
+        }
+
     # -- 대본 기획(플래너) -------------------------------------------------
     @app.post("/api/projects/{project_id}/plan", summary="대본 기획 — 계획서를 만들고 대본에 반영")
     def plan_script(project_id: str, payload: PlanIn | None = None) -> dict[str, Any]:
@@ -566,8 +581,9 @@ def create_app(
     def list_jobs(
         project_id: str | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=200),
+        kind: str | None = Query(default=None, description="잡 종류(render | tts_sync)"),
     ) -> dict[str, Any]:
-        jobs = runner.registry.list(project_id=project_id, limit=limit)
+        jobs = runner.registry.list(project_id=project_id, limit=limit, kind=kind)
         return {"jobs": jobs, "count": len(jobs)}
 
     # -- 메타 --------------------------------------------------------------
@@ -584,6 +600,7 @@ def create_app(
             "render_modes": list(MODES),
             "default_render_mode": MODE_AUTO,
             "render_workers": runner.max_workers,
+            "tts_sync_workers": tts_runner.max_workers,
             "job_history": True,
         }
 

@@ -27,6 +27,7 @@ from typing import Any, Mapping
 
 from src.server import __version__
 from src.server.jobs import RenderRunner
+from src.server.tts_jobs import TtsSyncRunner
 from src.server.schema import StoryValidationError
 from src.server.store import ProjectExists, ProjectNotFound, ProjectStore
 
@@ -197,6 +198,11 @@ TOOLS: list[dict[str, Any]] = [
                 "force": {"type": "boolean", "default": False, "description": "캐시를 무시하고 다시 합성"},
                 "scene_durations": {"type": "object", "description": "{scene_id: 컷 길이(초)}"},
                 "sentences": {"type": "object", "description": "{scene_id: [문장, ...]} 직접 나눈 문장"},
+                "async": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "true 면 잡으로 등록하고 job_id 를 돌려준다(긴 대본). 결과는 shorts_get_status 로.",
+                },
             },
             "required": ["project_id"],
         },
@@ -217,6 +223,7 @@ class LocalBackend:
     def __init__(self, projects_dir: str | Path | None = None, mode: str | None = None) -> None:
         self.store = ProjectStore(projects_dir)
         self.runner = RenderRunner(self.store, mode=mode)
+        self.tts_runner = TtsSyncRunner(self.store, registry=self.runner.registry)
         self._lock = threading.Lock()
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -314,6 +321,15 @@ class LocalBackend:
         project_id = str(args.get("project_id") or "")
         if not project_id:
             raise BridgeError("project_id 가 필요합니다.")
+        if args.get("async"):
+            job = self.tts_runner.submit(project_id, {k: v for k, v in args.items() if k != "async"})
+            return {
+                "ok": True,
+                "backend": self.kind,
+                "job": job,
+                "poll_url": f"/api/jobs/{job['job_id']}",
+                "message": f"tts-sync 잡 {job['job_id']} 을(를) 등록했습니다. shorts_get_status 로 확인하세요.",
+            }
         return {"ok": True, "backend": self.kind, **_tts_sync(self.store, project_id, args)}
 
 
@@ -407,7 +423,9 @@ class HttpBackend:
             return {"ok": True, "backend": self.kind, "job": self._request("GET", f"/api/jobs/{job_id}")}
         if project_id:
             project = self._request("GET", f"/api/projects/{project_id}")
-            jobs = self._request("GET", "/api/jobs", params={"project_id": project_id, "limit": 1}).get("jobs") or []
+            jobs = self._request(
+                "GET", "/api/jobs", params={"project_id": project_id, "limit": 1, "kind": "render"}
+            ).get("jobs") or []
             latest = jobs[0] if jobs else None
             return {
                 "ok": True,
@@ -439,7 +457,19 @@ class HttpBackend:
         if not project_id:
             raise BridgeError("project_id 가 필요합니다.")
         body = {key: value for key, value in args.items() if key != "project_id"}
-        payload = self._request("POST", f"/api/projects/{project_id}/tts-sync", json=body)
+        path = f"/api/projects/{project_id}/tts-sync"
+        if body.pop("async", False):
+            path += "/jobs"
+            accepted = self._request("POST", path, json=body)
+            job = self._request("GET", f"/api/jobs/{accepted['job_id']}")
+            return {
+                "ok": True,
+                "backend": self.kind,
+                "job": job,
+                "poll_url": accepted.get("poll_url") or f"/api/jobs/{job['job_id']}",
+                "message": f"tts-sync 잡 {job['job_id']} 을(를) 등록했습니다. shorts_get_status 로 확인하세요.",
+            }
+        payload = self._request("POST", path, json=body)
         return {"ok": True, "backend": self.kind, **payload}
 
 
