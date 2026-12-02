@@ -456,4 +456,4 @@ curl -s http://127.0.0.1:8000/api/health
   <https://github.com/xikhar/papercraft>
 - **edge-tts** — Microsoft Edge 읽기 음성 비공식 파이썬 래퍼(무료). 상업적 사용 전 약관 확인 필요.
 - **ASS(Advanced SubStation Alpha)** — 자막 포맷. 렌더링은 ffmpeg 의 libass.
-- 이 저장소의 코드 라이선스는 저장소 소유자가 정합니다(아직 미지정).
+- 이 저장소의 코드 라이선스는 **MIT License** 입니다 (2026, `stew0927-kr`). 전문은 [`LICENSE`](LICENSE).
