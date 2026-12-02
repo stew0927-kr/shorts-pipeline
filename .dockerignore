@@ -1,0 +1,22 @@
+# 이미지에 넣지 않는 것(빌드 캐시·산출물·로컬 환경)
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+build
+output
+frames
+projects
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.m4a
+.papercraft_work
+.env
+.DS_Store
