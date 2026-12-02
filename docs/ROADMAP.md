@@ -136,7 +136,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 
 ## P2 — 확장·운영·외부 API (8건)
 
-- [ ] **P2-1** 외부 영상 생성 API 어댑터 인터페이스가 없다 (`render_still` 전제)
+- [x] **P2-1** 외부 영상 생성 API 어댑터 인터페이스가 없다 (`render_still` 전제) — PR #21 · `3dfcbfe`
   - 대상: `src/providers/renderer/base.py`
   - 완료 기준: 장면 프롬프트 → 클립 계약(`VideoProvider`)과 레지스트리 자리가 문서·코드로 존재한다.
   - 검증: `python -m pytest tests/test_architecture_boundaries.py -q`
@@ -197,3 +197,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P1-4 TTS 재시도·실패 정리·tts_cache 상한 | #18 | `126edc3` | 2026-12-02 | 225 passed |
 | P1-9 자막 '2줄 + 고아 1줄' 균등 재분배 | #19 | `c99241e` | 2026-12-02 | 227 passed |
 | 스튜디오 '취소됨' 잡 상태 표시(P0-4 후속) | #20 | `39ddba0` | 2026-12-02 | 227 passed |
+| P2-1 외부 영상 생성 계약·레지스트리 자리 | #21 | `3dfcbfe` | 2026-12-02 | 233 passed |
