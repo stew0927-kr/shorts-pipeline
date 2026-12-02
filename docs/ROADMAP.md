@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 6/8** — PR #9~#26 병합 · `252 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 7/8** — PR #9~#28 병합 · `252 passed` · P2-7 워크플로만 사용자 추가 대기 |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -167,12 +167,12 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 진행: `Dockerfile`·`.env.example`·`.dockerignore`·README 커밋 완료, **LICENSE = MIT 추가**(PR #28 · `bfceae7`).
     **남은 것 = 워크플로 커밋** — GitHub App 에 `workflows` 권한이 없어 push 가 거부됨(사용자가 `.github/workflows/test.yml`
     추가 또는 권한 부여 필요). 그 뒤 `gh run list` 로 Actions 실행을 확인하면 완료.
-- [ ] **P2-8** 옛 원격 브랜치·프로토타입 정리 — 확인 대기
+- [x] **P2-8** 옛 원격 브랜치·프로토타입 정리 — 2026-12-02 (커밋 없음 · 원격 ref 삭제)
   - 대상: 원격 4개(`feat/api-server`·`feat/script-planner`·`feat/studio-ui-foundation`·`feat/initial-pipeline`)
   - 완료 기준: main 에 병합 완료된 원격 브랜치만 지운다(`ui/prototype/` 은 디자인 출처로 유지).
-  - 검증: `git ls-remote --heads origin`
+  - 검증: `git ls-remote --heads origin` → `refs/heads/main` 만 남음
   - 확인: 4개 모두 `compare main...<branch>` = `ahead 0`(완전 병합, behind 60~61), 보호 브랜치 아님, 열린 PR 없음.
-    실제 삭제는 사용자 확인 후 실행한다.
+    사용자 삭제 승인 후 `gh api -X DELETE .../git/refs/heads/<branch>` 로 지웠다(`ui/prototype/` 유지).
 
 ---
 
@@ -208,3 +208,5 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P2-4 규칙 플래너 조사·CTA 다듬기 + LLM 범위 문서 | #24 | `47f63f4` | 2026-12-02 | 247 passed · josa·{motif_ga} |
 | P2-5 tts-sync 잡 큐(비동기)·kind 분리 | #25 | `492e566` | 2026-12-02 | 250 passed · MCP async |
 | P2-6 scene_ids 부분 렌더(_partial_ 파일) | #26 | `af1de51` | 2026-12-02 | 252 passed |
+| P2-7 Dockerfile·.env.example·MIT | #27·#28 | `990bef2`·`bfceae7` | 2026-12-02 | 워크플로(사용자 추가) 대기 |
+| P2-8 옛 원격 브랜치 4개 삭제 | — | (원격 ref 삭제) | 2026-12-02 | `ls-remote` = main 만 |
