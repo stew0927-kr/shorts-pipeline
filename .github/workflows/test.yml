@@ -1,0 +1,57 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-server.txt
+            requirements-dev.txt
+
+      - name: Install ffmpeg (with libass) and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # requirements-dev.txt = requirements.txt + pytest. imageio-ffmpeg 는 시스템
+          # ffmpeg 가 없어도 도는 환경(로컬 macOS 등)과 같은 경로를 한 번 더 확인한다.
+          python -m pip install -r requirements-dev.txt -r requirements-server.txt imageio-ffmpeg
+
+      - name: pytest (전체)
+        run: python -m pytest -q
+
+      - name: 구조 경계 테스트
+        run: python -m pytest tests/test_architecture_boundaries.py -q
+
+      - name: CLI 드라이런 스모크
+        run: python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_papercraft --dry-run
