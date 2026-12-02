@@ -625,5 +625,83 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("  ", title["en"])
 
 
+# ---------------------------------------------------------------------------
+class PlanPaletteRenderTests(unittest.TestCase):
+    """P2-3: 계획서 palette 는 렌더 팔레트로, audio 는 경고로."""
+
+    def _plan(self) -> dict:
+        return create_planner("rule", palette="cthulhu_abyss", seed=3).generate_plan(
+            "크툴루의 귀환", {"scenes": 5}
+        )
+
+    def test_plan_palette_is_promoted_over_profile_colors(self) -> None:
+        from src.models import PALETTE_ROLES, plan_palette_colors, resolve_render_palette
+
+        plan = self._plan()
+        colors = plan_palette_colors(plan)
+        self.assertEqual(set(colors), set(PALETTE_ROLES))
+
+        merged, warnings = resolve_render_palette({"page": "#ffffff", "ink": "#000000"}, plan)
+        self.assertEqual(merged["page"], colors["page"])
+        self.assertEqual(merged["ink"], colors["ink"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("cthulhu_abyss", warnings[0])
+
+        # 같은 색이면 경고를 만들지 않는다(불필요한 노이즈 금지).
+        quiet_merged, quiet = resolve_render_palette(colors, plan)
+        self.assertEqual(quiet, [])
+        self.assertEqual(quiet_merged, colors)
+        # 팔레트가 없는 대본은 프로필 색 그대로.
+        self.assertEqual(resolve_render_palette({"page": "#ffffff"}, None), ({"page": "#ffffff"}, []))
+
+    def test_plan_json_loaded_as_script_keeps_palette_and_audio(self) -> None:
+        from src.models import StoryScript, plan_from_meta
+
+        plan = self._plan()
+        script = StoryScript.from_dict(plan)
+        block = plan_from_meta(script.meta)
+        self.assertIsNotNone(block)
+        self.assertEqual(block["palette"]["name"], "cthulhu_abyss")
+        self.assertIn("audio", block)
+
+        # 이미 plan 블록이 있으면 그쪽이 우선이다(서버가 저장한 요약을 덮지 않는다).
+        script2 = StoryScript.from_dict({**plan, "meta": {"control_room": {"plan": {"palette": {"name": "kept"}}}}})
+        self.assertEqual(plan_from_meta(script2.meta)["palette"]["name"], "kept")
+
+        # 문자열 palette(프리셋 이름만)는 팔레트 블록으로 승격하지 않는다.
+        script3 = StoryScript.from_dict({"title": "x", "palette": "greek_olympus", "scenes": [{"narration": "한 장면."}]})
+        self.assertIsNone(plan_from_meta(script3.meta))
+
+    def test_build_warns_that_plan_palette_is_applied_and_audio_is_descriptive(self) -> None:
+        from src.models import StoryScript, plan_audio_note
+        from src.pipeline import BuildOptions, build_language
+        from src.profile import load_profile
+        from src.providers.tts import create_tts
+
+        plan = self._plan()
+        audio_note = plan_audio_note(plan)
+        self.assertIn("렌더에 넣지 않았습니다", audio_note)
+        self.assertIn("BGM", audio_note)
+        self.assertEqual(plan_audio_note(None), "")
+
+        script = StoryScript.from_dict({**plan, "meta": {"control_room": {"plan": plan}}})
+        with tempfile.TemporaryDirectory() as tmp:
+            result = build_language(
+                script,
+                load_profile("myth_papercraft"),
+                "ko",
+                tts=create_tts("silent"),
+                options=BuildOptions(
+                    work_dir=Path(tmp) / "build",
+                    out_dir=Path(tmp) / "output",
+                    dry_run=True,
+                    log=lambda _m: None,
+                ),
+            )
+        text = "\n".join(result.warnings)
+        self.assertIn("계획서 팔레트 'cthulhu_abyss' 를 렌더에 적용했습니다", text)
+        self.assertIn("계획서 audio 'cthulhu_abyss'", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

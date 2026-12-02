@@ -82,6 +82,12 @@ curl -s -X POST http://127.0.0.1:8000/api/projects/{id}/plan -d '{"apply": false
 MCP 로는 `shorts_plan_script`(같은 인자), 스튜디오는 ① 단계의 **AI로 대본 뽑기** 버튼입니다.
 계획서의 `palette`/`audio`/`warnings` 는 `story.json` 의 `meta.control_room.plan` 에 남습니다.
 
+렌더에서의 쓰임(P2-3):
+
+* `palette.colors` 는 프로필 `palette` 보다 **우선**해 렌더러 색으로 들어갑니다(바뀐 역할 수를 경고로 남김).
+* `audio` 는 BGM 설명·BPM·SFX 큐(서술)라 파일이 없어 렌더에 넣지 않고 경고만 남깁니다 —
+  실제 음악은 대본 `bgm`(파일 경로) 또는 `--bgm` 으로 지정하세요.
+
 ## 계획서 규격 (`schema: shorts-pipeline/plan@1`)
 
 | 필드 | 내용 |

@@ -397,6 +397,17 @@ class StoryScript:
         bgm_raw = raw.get("bgm")
         bgm = LocalizedText.coerce(bgm_raw) if bgm_raw else None
         meta = dict(raw.get("meta") or {})
+        # 계획서(plan@1)를 그대로 대본으로 읽을 때, 최상위 palette/audio 를 계획서 정보로 옮겨 둔다.
+        # (``story.json`` 최상위에는 남지 않는 필드라, 렌더가 팔레트를 쓰려면 이 자리가 필요하다.)
+        inline_plan: dict[str, Any] = {
+            key: raw[key] for key in ("palette", "audio") if isinstance(raw.get(key), Mapping)
+        }
+        if isinstance(raw.get("warnings"), list):
+            inline_plan["warnings"] = list(raw["warnings"])
+        control = dict(meta.get(CONTROL_ROOM_NAMESPACE) or {})
+        if inline_plan and not isinstance(control.get(PLAN_META_KEY), Mapping):
+            control[PLAN_META_KEY] = inline_plan
+            meta[CONTROL_ROOM_NAMESPACE] = control
         script = cls(slug=slug, title=title, scenes=scenes, default_lang=default_lang, bgm=bgm, meta=meta)
         script.validate(raise_on_error=True)
         return script
@@ -511,6 +522,26 @@ RENDER_LAYOUT_FIELDS: tuple[str, ...] = ("subtitle_y", "blur_original_subtitles"
 #: 저장된 렌더 배치가 놓이는 자리(``story.json`` -> ``meta.control_room.render``).
 CONTROL_ROOM_NAMESPACE = "control_room"
 RENDER_LAYOUT_KEY = "render"
+#: 계획서(P2-2 가 저장한 palette/audio/warnings)가 놓이는 자리(``meta.control_room.plan``).
+PLAN_META_KEY = "plan"
+
+#: 계획서 ``palette.colors`` 와 프로필 ``palette`` 가 함께 쓰는 역할 키(서버 ``schema`` 와 같은 목록).
+PALETTE_ROLES: tuple[str, ...] = (
+    "page",
+    "page_dark",
+    "ground_light",
+    "ground_dark",
+    "subject",
+    "subject_dark",
+    "accent",
+    "accent_alt",
+    "ink",
+    "edge_light",
+    "haze",
+    "leak",
+    "key_light",
+)
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def _clip_unit(value: Any, field_name: str, *, minimum: float = 0.0) -> float:
@@ -723,6 +754,93 @@ def render_layout_from_meta(meta: Any) -> dict[str, Any] | None:
     return dict(raw) if isinstance(raw, Mapping) else None
 
 
+def plan_from_meta(meta: Any) -> dict[str, Any] | None:
+    """``story.json`` 의 ``meta.control_room.plan``(계획서 또는 요약)을 꺼낸다.
+
+    계획서는 ``StoryScript`` 규격 밖이라 ``story.json`` 최상위에 남지 않는다. 대본 기획
+    (``POST /api/projects/{id}/plan``)이 ``palette``·``audio``·``warnings`` 를 여기에 남기고,
+    렌더(pipeline)가 이 값을 읽어 팔레트를 적용한다.
+    """
+    if not isinstance(meta, Mapping):
+        return None
+    control = meta.get(CONTROL_ROOM_NAMESPACE)
+    if not isinstance(control, Mapping):
+        return None
+    raw = control.get(PLAN_META_KEY)
+    return dict(raw) if isinstance(raw, Mapping) else None
+
+
+def plan_palette_name(plan: Mapping[str, Any] | None) -> str:
+    """계획서 팔레트 프리셋 이름(없으면 빈 문자열)."""
+    if not isinstance(plan, Mapping):
+        return ""
+    palette = plan.get("palette")
+    if not isinstance(palette, Mapping):
+        return ""
+    return str(palette.get("name") or "").strip()
+
+
+def plan_palette_colors(plan: Mapping[str, Any] | None) -> dict[str, str]:
+    """계획서 팔레트에서 렌더러가 아는 역할 키 + 올바른 hex 만 꺼낸다.
+
+    ``{'palette': {'colors': {...}}}`` 와 ``{'palette': {'page': '#...'}}`` 둘 다 받는다.
+    """
+    if not isinstance(plan, Mapping):
+        return {}
+    palette = plan.get("palette")
+    if not isinstance(palette, Mapping):
+        return {}
+    colors: Mapping[str, Any] = palette.get("colors") if isinstance(palette.get("colors"), Mapping) else palette
+    found: dict[str, str] = {}
+    for role in PALETTE_ROLES:
+        value = colors.get(role)
+        if isinstance(value, str) and _HEX_COLOR_RE.match(value.strip()):
+            found[role] = value.strip()
+    return found
+
+
+def resolve_render_palette(
+    profile_palette: Mapping[str, str] | None,
+    plan: Mapping[str, Any] | None,
+) -> tuple[dict[str, str], list[str]]:
+    """렌더 팔레트 = 프로필 색 + 계획서 색(계획서 우선), 그리고 적용/무시 사실 경고.
+
+    계획서 팔레트는 **그 대본을 위해 만든** 색이므로 프로필 기본 색보다 우선한다.
+    프로필 색과 같은 값이면 경고를 남기지 않고, 실제로 바뀐 역할 수를 경고에 적는다.
+    """
+    merged = {str(key): str(value) for key, value in dict(profile_palette or {}).items()}
+    colors = plan_palette_colors(plan)
+    if not colors:
+        return merged, []
+    changed = [role for role, value in colors.items() if merged.get(role) != value]
+    merged.update(colors)
+    if not changed:
+        return merged, []
+    name = plan_palette_name(plan) or "custom"
+    return merged, [
+        f"계획서 팔레트 '{name}' 를 렌더에 적용했습니다(프로필 색 {len(changed)}개 대체)."
+    ]
+
+
+def plan_audio_note(plan: Mapping[str, Any] | None) -> str:
+    """계획서 ``audio`` 는 BGM 설명·SFX 큐(서술)라 렌더 파일이 없다는 것을 알리는 문장.
+
+    대본 ``bgm``(파일 경로)이나 ``--bgm`` 으로 실제 음악을 지정하라는 안내까지 담는다.
+    적용할 것이 없으면 빈 문자열.
+    """
+    if not isinstance(plan, Mapping):
+        return ""
+    audio = plan.get("audio")
+    if not isinstance(audio, Mapping) or not audio:
+        return ""
+    preset = str(audio.get("preset") or "").strip()
+    label = f"'{preset}'" if preset else "audio"
+    return (
+        f"계획서 audio {label} 는 서술 정보(BGM 설명·SFX 큐)라 렌더에 넣지 않았습니다 — "
+        "BGM 은 대본 bgm(파일) 또는 --bgm 으로 지정하세요."
+    )
+
+
 @dataclass
 class RenderRequest:
     """렌더러에게 넘기는 한 장면의 모든 재료(파이프라인 -> 렌더러 계약).
@@ -795,13 +913,16 @@ class RenderRequest:
         make_clip: bool = True,
         subtitle_text: str = "",
         layout: "SubtitleLayout | None" = None,
+        palette: Mapping[str, str] | None = None,
     ) -> "RenderRequest":
         """프로필에서 렌더러가 필요한 값만 펼쳐 담는다(렌더러는 프로필을 import 하지 않는다).
 
         ``layout`` 을 주면 화면 배치는 그 값(요청 override/저장값 반영)을 쓰고, 없으면
-        프로필의 ``layout`` 기본값을 쓴다.
+        프로필의 ``layout`` 기본값을 쓴다. ``palette`` 를 주면 계획서 팔레트처럼 프로필 색을
+        대신할 색을 쓴다(없으면 ``profile.palette_with_defaults()``).
         """
         resolved = layout or SubtitleLayout.coerce(getattr(profile.layout, "to_dict", lambda: {})())
+        colors = dict(palette) if palette else profile.palette_with_defaults()
         return cls(
             scene=scene,
             lang=lang,
@@ -809,7 +930,7 @@ class RenderRequest:
             out_dir=out_dir,
             size=profile.size,
             fps=profile.video.fps,
-            palette=profile.palette_with_defaults(),
+            palette=colors,
             script_title=script_title,
             index=index,
             total=total,
