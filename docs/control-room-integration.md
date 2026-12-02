@@ -145,7 +145,7 @@ curl -s http://127.0.0.1:8000/api/health
 | POST | `/api/projects/{id}/plan` | 대본 기획 — 계획서(5~6컷)를 만들고 대본 반영(`apply=false` 면 미리보기) | 200 |
 | POST | `/api/projects/{id}/hook-chips` | 첫 문장 후킹 후보 3개 | 200 |
 | GET | `/api/profiles` | 프로필 목록(선택 드롭다운) | 200 |
-| POST | `/api/projects/{id}/render` | 렌더 잡 등록. `profile` 생략 시 편 프로필 | 202 |
+| POST | `/api/projects/{id}/render` | 렌더 잡 등록. `profile` 생략 시 편 프로필. `scene_ids[]` 면 그 컷만(부분 렌더) | 202 |
 | GET | `/api/jobs/{job_id}` | 잡 진행률 | 200 |
 | DELETE | `/api/jobs/{job_id}` | 렌더 잡 취소(대기 → 즉시 `cancelled`, 실행 중 → 다음 단계에서 중단) | 200 |
 | POST | `/api/jobs/{job_id}/cancel` | 위와 같은 취소(DELETE 를 못 쓰는 클라이언트용 별칭) | 200 |
@@ -222,6 +222,9 @@ curl -s http://127.0.0.1:8000/api/jobs/job_57673e581ad1
 * 진행률 폴링은 1~2초 간격을 권장한다. `progress` 는 파이프라인 로그를 세어 어림한 값이다.
 * 동시 렌더 개수 제한은 아직 없다(스레드당 ffmpeg/렌더). 무거우니 UI 에서는 한 번에 1~2개만.
 * `dry_run: true` 는 타임라인만 계산한다. 이때 `succeeded` 지만 `outputs[].dry_run` 이 `true` 이고 mp4 는 없다.
+* `scene_ids: ["scene_02", ...]` 는 **부분 렌더**다. 고른 컷만 TTS·렌더하고 파일명이
+  `output_ko_partial_scene_02.mp4` 처럼 바뀌어 전체 산출물을 덮지 않는다(`outputs[].partial`, `outputs[].scene_ids`).
+  없는 씬 id 는 400 이고, 결과 `warnings` 에 `부분 렌더: 2/6컷…` 이 남는다.
 
 ---
 
@@ -233,7 +236,7 @@ curl -s http://127.0.0.1:8000/api/jobs/job_57673e581ad1
 | --- | --- | --- |
 | `shorts_create_project` | `title`, `scenes` | 프로젝트 생성 → `project`(상세) 반환 |
 | `shorts_update_scene` | `project_id`, `scene_id` (+바꿀 필드) | 씬 부분 수정 → `scene`, `project` |
-| `shorts_render_video` | `project_id` (+`profile`, `langs`, `dry_run`, `stills_only`, `mode`) | 잡 등록 → `job`, `poll_url` |
+| `shorts_render_video` | `project_id` (+`profile`, `langs`, `dry_run`, `stills_only`, `scene_ids`, `mode`) | 잡 등록 → `job`, `poll_url` |
 | `shorts_get_status` | `job_id` 또는 `project_id` | 잡 진행률 / 프로젝트 + 최신 잡 |
 | `shorts_plan_script` | `project_id` (+`topic`, `palette`, `scenes`, `duration_s`, `languages`, `seed`, `apply`) | 주제로 대본 기획 → 계획서 + (기본) 대본 교체 |
 | `shorts_hook_chips` | `project_id` (+`topic`, `tone`, `count`, `candidates`) | ③ 첫 문장 후킹 후보(대본은 안 바꿈) |

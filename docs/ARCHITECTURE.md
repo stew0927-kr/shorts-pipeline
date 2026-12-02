@@ -133,7 +133,7 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/subtitles.py` | ② | 자막 큐 분할, 자막 폭/타임코드(순수 함수, ffmpeg 불필요) |
 | `src/media.py` | ② | ffmpeg/ffprobe 탐색, 길이 측정, 스틸→켄번즈 클립, 클립→스틸(첫 프레임), 무음 WAV |
 | `src/profile.py` | ③ | `profiles/*.yaml` 로딩(`extends` 병합), 채널 컨셉 필드(`sourcing_mode`·`visual_renderer`·`planner_tone`·`tts_default_speed`·`layout`), 색 유틸(hex↔ASS), 프로필 요약 목록 |
-| `src/pipeline.py` | ⑥ | 빌드 순서만: TTS → 길이 → 자막 큐 → 렌더 → 합성 → `BuildResult` |
+| `src/pipeline.py` | ⑥ | 빌드 순서만: TTS → 길이 → 자막 큐 → 렌더 → 합성 → `BuildResult`. `BuildOptions.scene_ids` 면 고른 컷만(부분 렌더) |
 | `src/cli.py` | ⑦ | `build` / `inspect` / `voices` / `profiles` 명령 |
 | `src/composer/__init__.py` | ④⑤ | 합성기 레지스트리(`create_composer`, `composer_names`) |
 | `src/composer/base.py` | ④ | `Composer` 인터페이스(`compose` → `ComposeArtifacts`) |

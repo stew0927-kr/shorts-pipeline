@@ -146,6 +146,7 @@ class RenderOptions:
     layout: dict[str, Any] | None = None  #: 자막 위치·원어 자막 블러(요청 override, 저장된다)
     sentences: dict[str, list[str]] | None = None  #: 사람이 나눈 문장(씬 id -> 문장들), 렌더에 그대로 쓴다
     sentences_lang: str | None = None  #: 위 문장의 언어(생략 시 대본 기본 언어)
+    scene_ids: list[str] | None = None  #: 고른 씬만 다시 렌더(부분 렌더). 생략하면 전체
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -161,6 +162,13 @@ class RenderOptions:
         else:
             langs = None
         mode = payload.get("mode")
+        raw_scene_ids = payload.get("scene_ids")
+        if isinstance(raw_scene_ids, str):
+            scene_ids = [item.strip() for item in raw_scene_ids.replace(",", " ").split() if item.strip()]
+        elif isinstance(raw_scene_ids, list):
+            scene_ids = [str(item).strip() for item in raw_scene_ids if str(item).strip()]
+        else:
+            scene_ids = None
         known = {
             "profile",
             "langs",
@@ -176,6 +184,7 @@ class RenderOptions:
             "blur_box",
             "sentences",
             "sentences_lang",
+            "scene_ids",
         }
         return cls(
             profile=str(payload.get("profile") or "").strip() or None,
@@ -188,6 +197,7 @@ class RenderOptions:
             layout=render_layout_patch_from(payload),
             sentences=_sentences_from(payload.get("sentences")),
             sentences_lang=str(payload.get("sentences_lang") or "").strip() or None,
+            scene_ids=scene_ids or None,
             extra={key: value for key, value in payload.items() if key not in known},
         )
 
@@ -229,6 +239,8 @@ class RenderOptions:
             data["sentences"] = {key: list(value) for key, value in self.sentences.items()}
         if self.sentences_lang:
             data["sentences_lang"] = self.sentences_lang
+        if self.scene_ids:
+            data["scene_ids"] = list(self.scene_ids)
         if self.extra:
             data["extra"] = dict(self.extra)
         return data
@@ -469,6 +481,13 @@ class RenderRunner:
         """잡을 등록하고 즉시 상태를 돌려준다. 없는 프로젝트면 ``ProjectNotFound``."""
         story = self.store.get_story(project_id)  # 존재 확인(없으면 ProjectNotFound)
         options = RenderOptions.from_payload(payload)
+        if options.scene_ids:
+            known_ids = [str(scene.get("id")) for scene in story.get("scenes") or []]
+            unknown = [item for item in options.scene_ids if item not in known_ids]
+            if unknown:
+                raise ValueError(
+                    f"대본에 없는 씬입니다: {', '.join(unknown)} (사용 가능: {', '.join(known_ids)})"
+                )
         # 요청에 프로필이 없으면 프로젝트 편 프로필을 따른다(관제실·에이전트 경로).
         options.resolve_profile(story)
         if options.layout:
@@ -644,6 +663,7 @@ class RenderRunner:
             bgm=Path(options.bgm) if options.bgm else None,
             log=self._log_hook(job_id),
             layout=SubtitleLayout.coerce(saved_layout) if saved_layout else None,
+            scene_ids=list(options.scene_ids or []),
             text_overrides=text_overrides,
         )
 
@@ -672,7 +692,10 @@ class RenderRunner:
                     "duration_s": round(result.duration_s, 3),
                     "subtitle_path": str(result.subtitle_path) if result.subtitle_path else None,
                     "work_dir": str(result.work_dir) if result.work_dir else None,
-                    "scenes": len(result.scenes),
+                    # 드라이런은 렌더 산출물이 없으므로 계산한(선택한) 컷 수를 적는다.
+                    "scenes": len(result.scenes) if not options.dry_run else len(options.scene_ids or script.scenes),
+                    "scene_ids": list(options.scene_ids or []),
+                    "partial": bool(options.scene_ids),
                     "dry_run": options.dry_run,
                 }
             )
@@ -744,6 +767,10 @@ def _success_message(outputs: list[dict[str, Any]], *, dry_run: bool) -> str:
     if not outputs:
         return "렌더는 끝났지만 산출물이 없습니다."
     summary = ", ".join(f"{item['lang']} {item['duration_s']}s" for item in outputs)
+    partial = [item for item in outputs if item.get("partial")]
+    if partial:
+        count = len(partial[0].get("scene_ids") or [])
+        return f"부분 렌더 완료({count}컷): {summary}"
     return f"렌더 완료: {summary}"
 
 

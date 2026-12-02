@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from src.mcp_bridge import tools as bridge_tools  # noqa: E402
 from src.server.app import create_app  # noqa: E402
+from src.server.jobs import RenderRunner  # noqa: E402
 from src.server.store import ProjectStore  # noqa: E402
 
 TERMINAL = {"succeeded", "failed", "unavailable", "cancelled"}
@@ -449,6 +450,93 @@ def test_pipeline_render_execution_path_succeeds(tmp_path: Path, monkeypatch: py
 
 
 # ---------------------------------------------------------------------------
+# 부분 렌더(scene_ids) — P2-6
+# ---------------------------------------------------------------------------
+def test_scene_ids_validation_and_dry_run_cover_selected_scenes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHORTS_RENDER_MODE", raising=False)
+    store = ProjectStore(tmp_path / "projects")
+    runner = RenderRunner(store, mode="pipeline")
+    with TestClient(create_app(store=store, runner=runner)) as client:
+        _create(
+            client,
+            scenes=[
+                {"narration": "첫 장면입니다.", "duration_hint_s": 2},
+                {"narration": "둘째 장면입니다.", "duration_hint_s": 3},
+                {"narration": "셋째 장면입니다.", "duration_hint_s": 4},
+            ],
+        )
+        # 없는 씬 id 는 대본을 렌더하기 전에 400 으로 돌려준다.
+        bad = client.post("/api/projects/athena-birth/render", json={"scene_ids": ["scene_99"]})
+        assert bad.status_code == 400
+        assert "scene_99" in bad.text and "scene_01" in bad.text
+
+        full = _wait_job(client, client.post("/api/projects/athena-birth/render", json={"dry_run": True, "langs": ["ko"]}).json()["job_id"])
+        assert full["status"] == "succeeded"
+
+        partial = client.post(
+            "/api/projects/athena-birth/render",
+            json={"dry_run": True, "langs": ["ko"], "scene_ids": ["scene_01", "scene_03"]},
+        )
+        assert partial.status_code == 202, partial.text
+        job = _wait_job(client, partial.json()["job_id"])
+        assert job["status"] == "succeeded", job
+        output = job["outputs"][0]
+        assert output["scene_ids"] == ["scene_01", "scene_03"]
+        assert output["partial"] is True
+        assert output["scenes"] == 2
+        assert "_partial_scene_01-scene_03" in Path(output["output_path"]).name
+        # 선택한 컷 길이(2+4)만 계산하고, 전체(2+3+4+패딩)보다 짧다.
+        assert output["duration_s"] == pytest.approx(6.0, abs=0.8)  # 2+4초 + 프로필 패딩
+        assert output["duration_s"] < full["outputs"][0]["duration_s"] - 2.0
+        assert any("부분 렌더: 2/3컷" in warning for warning in job["warnings"])
+    runner.shutdown(wait=True)
+
+
+def test_scene_ids_real_partial_render_writes_separate_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """부분 렌더가 실제 mp4 를 만들고, 전체 산출물 이름을 덮지 않는가."""
+    from src.media import has_ffmpeg, probe_media
+
+    try:
+        import PIL  # noqa: F401
+    except ImportError:  # pragma: no cover
+        pytest.skip("Pillow 없음: simple_card 렌더러를 쓸 수 없습니다")
+    if not has_ffmpeg():  # pragma: no cover
+        pytest.skip("ffmpeg 없음: 실제 렌더 테스트를 건너뜁니다")
+
+    monkeypatch.delenv("SHORTS_RENDER_MODE", raising=False)
+    profile_path = tmp_path / "tiny_pipeline.yaml"
+    profile_path.write_text(TINY_PIPELINE_PROFILE, encoding="utf-8")
+    store = ProjectStore(tmp_path / "projects")
+    runner = RenderRunner(store, mode="pipeline")
+    with TestClient(create_app(store=store, runner=runner)) as client:
+        _create(
+            client,
+            scenes=[
+                {"narration": "첫 장면입니다.", "duration_hint_s": 2},
+                {"narration": "둘째 장면입니다.", "duration_hint_s": 2},
+                {"narration": "셋째 장면입니다.", "duration_hint_s": 2},
+            ],
+        )
+        response = client.post(
+            "/api/projects/athena-birth/render",
+            json={"mode": "pipeline", "profile": str(profile_path), "langs": ["ko"], "scene_ids": ["scene_02"]},
+        )
+        assert response.status_code == 202, response.text
+        job = _wait_job(client, response.json()["job_id"], timeout=120)
+        assert job["status"] == "succeeded", job.get("error") or job
+        output = job["outputs"][0]
+        path = Path(output["output_path"])
+        assert path.is_file() and path.stat().st_size > 0
+        assert "_partial_scene_02" in path.name
+        assert output["duration_s"] < 4.0  # 셋 다 렌더한 6초대가 아니다
+        assert probe_media(path)["duration_s"] == pytest.approx(output["duration_s"], abs=0.8)
+        assert "부분 렌더 완료(1컷)" in job["message"]
+        # 전체 렌더 파일(output_ko.mp4)은 만들어지지 않았다.
+        assert not (path.parent / "output_ko.mp4").exists()
+    runner.shutdown(wait=True)
+
+
+# ---------------------------------------------------------------------------
 # MCP 브릿지
 # ---------------------------------------------------------------------------
 @pytest.fixture()
@@ -623,6 +711,7 @@ STUB_PIPELINE = {
         "    log: object = print\n"
         "    voice_overrides: dict = field(default_factory=dict)\n"
         "    layout: object = None\n"
+        "    scene_ids: list = field(default_factory=list)\n"
         "    text_overrides: dict = field(default_factory=dict)\n"
         "\n"
         "\n"

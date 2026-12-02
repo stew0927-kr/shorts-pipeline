@@ -71,6 +71,8 @@ class BuildOptions:
     log: Callable[[str], None] = print
     voice_overrides: dict[str, str] = field(default_factory=dict)
     layout: SubtitleLayout | None = None  #: 화면 배치 override(없으면 대본 저장값 > 프로필)
+    #: 고른 씬만 다시 렌더한다(부분 렌더). 비어 있으면 전체.
+    scene_ids: list[str] = field(default_factory=list)
     #: 사람이 나눈 문장(언어 -> 씬 id -> 합칠 텍스트). 있으면 대본 narration 대신 이 문장으로 합성·자막한다.
     text_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -78,9 +80,20 @@ class BuildOptions:
 # ---------------------------------------------------------------------------
 # 빌드
 # ---------------------------------------------------------------------------
-def output_path_for(script: StoryScript, profile: Profile, lang: str, out_dir: Path) -> Path:
+def output_path_for(
+    script: StoryScript,
+    profile: Profile,
+    lang: str,
+    out_dir: Path,
+    scene_ids: Sequence[str] | None = None,
+) -> Path:
+    """출력 파일 경로. 부분 렌더(``scene_ids``)면 파일명에 컷 목록을 붙여 전체 렌더를 덮지 않는다."""
     name = profile.output_filename.format(lang=lang, slug=script.slug, profile=profile.name)
-    return out_dir / name
+    path = out_dir / name
+    if scene_ids:
+        tag = "-".join(str(item) for item in scene_ids)[:80]
+        path = out_dir / f"{path.stem}_partial_{tag}{path.suffix}"
+    return path
 
 
 def build_language(
@@ -119,6 +132,22 @@ def build_language(
         render_dir.mkdir(parents=True, exist_ok=True)
 
     warnings = script.validate()
+    # 부분 렌더: 고른 씬만 TTS·자막·렌더한다(다시 만든 컷만 미리 보고 싶을 때).
+    selected_scenes = list(script.scenes)
+    requested_scene_ids = [str(item).strip() for item in options.scene_ids if str(item).strip()]
+    if requested_scene_ids:
+        known_ids = [scene.id for scene in script.scenes]
+        unknown_ids = [item for item in requested_scene_ids if item not in known_ids]
+        if unknown_ids:
+            raise ValueError(
+                f"대본에 없는 씬입니다: {', '.join(unknown_ids)} (사용 가능: {', '.join(known_ids)})"
+            )
+        wanted = set(requested_scene_ids)
+        selected_scenes = [scene for scene in script.scenes if scene.id in wanted]
+        warnings.append(
+            f"부분 렌더: {len(selected_scenes)}/{len(script.scenes)}컷만 렌더합니다 "
+            f"({', '.join(scene.id for scene in selected_scenes)})."
+        )
     if not injected_renderer and profile.visual_renderer and profile.visual_renderer != profile.renderer.name:
         # 어떤 이름으로 렌더했는지 숨기지 않는다(profile.renderer_name 규칙).
         warnings.append(
@@ -160,7 +189,7 @@ def build_language(
     plans: list[ScenePlan] = []
     offset = 0.0
     overrides = _text_overrides_for(options, lang)
-    for index, scene in enumerate(script.scenes):
+    for index, scene in enumerate(selected_scenes):
         text = overrides.get(scene.id) or script.text_for(scene, lang)
         voice = options.voice_overrides.get(lang) or options.voice_overrides.get(lang_primary(lang))
         log(f"[{lang}] {index + 1}/{len(script.scenes)} 합성: {scene.id} ({len(text)}자)")
@@ -220,14 +249,14 @@ def build_language(
         return BuildResult(
             script_slug=script.slug,
             lang=lang,
-            output_path=output_path_for(script, profile, lang, out_dir),
+            output_path=output_path_for(script, profile, lang, out_dir, requested_scene_ids or None),
             duration_s=total,
             cues=cues,
             warnings=warnings,
             work_dir=work_dir,
         )
 
-    out_path = output_path_for(script, profile, lang, out_dir)
+    out_path = output_path_for(script, profile, lang, out_dir, requested_scene_ids or None)
     output_existed = out_path.exists()
     try:
         requests = [
