@@ -347,7 +347,7 @@
       "chipEpisode", "chipStep", "chipSaved", "viewHome", "viewStep", "workScroll", "blockedBanner", "blockedTitle",
       "blockedDesc", "btnBlockedFilter", "homeCount", "epGrid", "homeEmpty", "btnEmptyNew", "btnNewEpisode",
       "statusSeg", "homeApiNote", "stepKicker", "stepTitle", "stepDesc", "btnPrevStep", "btnNextStep", "stepBlocked", "btnUnblock",
-      "s1Topic", "s1Links", "s1Title", "s1Lang", "s1Profiles", "s1ProfileFacts", "s1Hint", "btnCreateEpisode", "btnPlanScript",
+      "s1Topic", "s1Links", "s1Title", "s1Lang", "s1Profiles", "s1ProfileFacts", "s1Hint", "btnCreateEpisode",
       "swHideUsed", "assetCounts", "assetGrid", "assetUpload", "hookRow", "btnHookRefresh", "hookTone", "sceneSelect", "btnJson",
       "btnSync", "lineList", "btnAddLine", "lineChars", "ttsStats", "btnResynth", "resynthCount", "timingBody",
       "ttsWarnings", "cutList", "cutTotal", "renderMode", "swStills", "renderBgm", "btnRender", "renderHint", "jobList",
@@ -917,7 +917,7 @@
         .map(([k, v]) => `<div class="mini-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`)
         .join("");
     }
-    els.s1Hint.textContent = `${state.draft.lang === "ko" ? "한국어" : "English"} · 템플릿 1씬으로 만들거나, 'AI로 대본 뽑기'로 5~6컷 대본을 바로 받습니다.`;
+    els.s1Hint.textContent = `${state.draft.lang === "ko" ? "한국어" : "English"} · 템플릿 1씬으로 만들고 ③에서 대본을 채웁니다.`;
   }
 
   async function createEpisode() {
@@ -987,84 +987,6 @@
       toast(`편 생성 실패: ${err.message}`, { tone: "danger" });
     } finally {
       els.btnCreateEpisode.disabled = false;
-    }
-  }
-
-  /* AI로 대본 뽑기(①) — 주제를 서버 플래너에 넘겨 5~6컷 대본을 만들고 ③으로 넘어간다.
-     서버가 없으면 데모 계획서를 메모리에만 만든다(저장 안 됨을 화면에 밝힘). */
-  function demoPlanScenes(topic) {
-    const roles = [
-      ["hook", "아무도 예상하지 못한 이야기가 여기서 시작된다. ${topic}."],
-      ["setup", "처음엔 작은 전조였다. 그러나 기록은 이미 ${topic} 쪽으로 기울고 있었다."],
-      ["rise", "사람들이 외면하는 동안, 한 사람만이 그 징후를 알아보았다. ${topic}."],
-      ["turn", "순간 모든 것이 뒤집혔다. 알고 보니 ${topic} 은 시작에 불과했다."],
-      ["climax", "이제 선택은 하나뿐이다. ${topic} 을(를) 받아들일 것인가, 지울 것인가."],
-      ["resolve", "기록은 남았다. 다음에 이 이야기를 꺼내는 사람에게, ${topic} 은 다시 시작된다."],
-    ];
-    const lang = state.draft.lang || "ko";
-    return roles.map(([role, line], index) => ({
-      id: `scene_${String(index + 1).padStart(2, "0")}`,
-      role,
-      narration: { [lang]: line.replace(/\$\{topic\}/g, topic) },
-      heading: { [lang]: role === "hook" ? "시작" : role === "resolve" ? "기록" : "전개" },
-      mood: role === "climax" ? "dusk" : "day",
-      duration_hint_s: role === "hook" ? 4 : 7,
-      transition: "fade",
-    }));
-  }
-
-  async function planScript() {
-    const topic = (els.s1Topic.value || "").trim();
-    if (!topic) {
-      toast("주제를 한 줄 적어 주세요.", { tone: "wait" });
-      els.s1Topic.focus();
-      return;
-    }
-    state.draft.topic = topic;
-    const lang = state.draft.lang || "ko";
-
-    // 편이 없으면 먼저 템플릿 편을 만든 뒤 그 편에 계획서를 적용한다.
-    if (!state.project) {
-      await createEpisode();
-      if (!state.project) return;
-    }
-    if ((state.project.scene_count || 0) > 1) {
-      const okay = window.confirm("지금 대본을 AI 계획서로 바꿉니다. ③에서 고친 문장·②에서 붙인 소재는 사라집니다. 계속할까요?");
-      if (!okay) return;
-    }
-
-    els.btnPlanScript.disabled = true;
-    try {
-      if (state.online) {
-        const result = await api(`/api/projects/${encodeURIComponent(state.project.id)}/plan`, {
-          method: "POST",
-          body: { topic, planner: "rule", lang, scenes: 6, apply: true },
-        });
-        applyProject(result.project || result);
-        await fetchProjects();
-        const warnings = (result.warnings || []).length;
-        toast(`AI가 ${result.scene_count}컷 대본을 뽑았습니다${warnings ? ` · 경고 ${warnings}건` : ""}.`, { tone: "ok" });
-      } else {
-        const scenes = demoPlanScenes(topic);
-        const id = state.project.id;
-        const demo = Object.assign({}, state.project, {
-          scenes: clone(scenes),
-          scene_ids: scenes.map((scene) => scene.id),
-          scene_count: scenes.length,
-          title: { [lang]: topic },
-          display_title: topic,
-          title_text: topic,
-        });
-        const index = DEMO_PROJECTS.findIndex((item) => item.id === id);
-        if (index >= 0) DEMO_PROJECTS[index] = demo;
-        applyProject(demo);
-        toast(`데모 계획서 ${scenes.length}컷을 만들었습니다 — 메모리에만 남습니다.`, { tone: "wait" });
-      }
-      setStep(3);
-    } catch (err) {
-      toast(`대본 기획 실패: ${err.message}`, { tone: "danger" });
-    } finally {
-      els.btnPlanScript.disabled = false;
     }
   }
 
@@ -2392,7 +2314,6 @@
       state.draft.title = els.s1Title.value;
     });
     els.btnCreateEpisode.addEventListener("click", createEpisode);
-    els.btnPlanScript.addEventListener("click", planScript);
 
     /* ② */
     els.swHideUsed.addEventListener("click", () => {

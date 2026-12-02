@@ -14,10 +14,10 @@
         ▼                                  ▼
 ┌────────────────────────────────────────────────────┐
 │ src/server/app.py  (FastAPI, 경량)                  │
-│   /api/health · /api/projects · /api/jobs (24개)    │
+│   /api/health · /api/projects · /api/jobs (23개)    │
 │   src/server/store.py   projects/{id}/story.json    │
 │   src/server/jobs.py    렌더 잡 큐(백그라운드 스레드) │
-│   src/mcp_bridge/tools.py  도구 7종 + 백엔드 선택    │
+│   src/mcp_bridge/tools.py  도구 6종 + 백엔드 선택    │
 └────────────────────────────────────────────────────┘
         │  import (있으면)
         ▼
@@ -41,7 +41,7 @@ src/pipeline.py  StoryScript + Profile + lang -> output_{lang}.mp4
 | `src/server/schema.py` | `story.json` 정규화·검증(씬 id 자동 부여, 다국어 통일) |
 | `src/server/jobs.py` | 렌더 잡 등록/진행률/상태, 파이프라인 어댑터 |
 | `src/server/__init__.py` | 패키지(지연 import 로 FastAPI 없이도 store/jobs 사용) |
-| `src/mcp_bridge/tools.py` | MCP 도구 명세 7종 + 로컬/HTTP 백엔드 |
+| `src/mcp_bridge/tools.py` | MCP 도구 명세 6종 + 로컬/HTTP 백엔드 |
 | `src/mcp_bridge/server.py` | stdio MCP 서버(JSON-RPC 2.0) |
 | `src/mcp_bridge/__main__.py` | `python -m src.mcp_bridge` |
 | `tests/test_server_smoke.py` | 서버·브릿지·stdio 스모크 테스트 14개 |
@@ -141,7 +141,6 @@ curl -s http://127.0.0.1:8000/api/health
 | POST | `/api/projects/{id}/assets/{name}` | 소재 파일 업로드(본문 = 파일 바이트) | 201 |
 | GET | `/api/projects/{id}/assets/file` | 소재 파일 내용(미리보기, `?path=`) | 200 |
 | POST | `/api/projects/{id}/tts-sync` | 문장별 TTS 재합성 + 타임코드(대본은 안 바꿈) | 200 |
-| POST | `/api/projects/{id}/plan` | 대본 기획 — 계획서(5~6컷)를 만들고 대본 반영(`apply=false` 면 미리보기) | 200 |
 | POST | `/api/projects/{id}/hook-chips` | 첫 문장 후킹 후보 3개 | 200 |
 | GET | `/api/profiles` | 프로필 목록(선택 드롭다운) | 200 |
 | POST | `/api/projects/{id}/render` | 렌더 잡 등록. `profile` 생략 시 편 프로필 | 202 |
@@ -226,7 +225,7 @@ curl -s http://127.0.0.1:8000/api/jobs/job_57673e581ad1
 
 ## 4. MCP 브릿지
 
-에이전트(Hermes/관제실)는 아래 **도구 7개**로 쇼츠를 다룬다. 명세는 `src/mcp_bridge/tools.py` 의 `TOOLS`.
+에이전트(Hermes/관제실)는 아래 **도구 6개**로 쇼츠를 다룬다. 명세는 `src/mcp_bridge/tools.py` 의 `TOOLS`.
 
 | 도구 | 필수 입력 | 하는 일 |
 | --- | --- | --- |
@@ -234,7 +233,6 @@ curl -s http://127.0.0.1:8000/api/jobs/job_57673e581ad1
 | `shorts_update_scene` | `project_id`, `scene_id` (+바꿀 필드) | 씬 부분 수정 → `scene`, `project` |
 | `shorts_render_video` | `project_id` (+`profile`, `langs`, `dry_run`, `stills_only`, `mode`) | 잡 등록 → `job`, `poll_url` |
 | `shorts_get_status` | `job_id` 또는 `project_id` | 잡 진행률 / 프로젝트 + 최신 잡 |
-| `shorts_plan_script` | `project_id` (+`topic`, `palette`, `scenes`, `duration_s`, `languages`, `seed`, `apply`) | 주제로 대본 기획 → 계획서 + (기본) 대본 교체 |
 | `shorts_hook_chips` | `project_id` (+`topic`, `tone`, `count`, `candidates`) | ③ 첫 문장 후킹 후보(대본은 안 바꿈) |
 | `shorts_tts_sync` | `project_id` (+`lang`, `inner`, `force`, `sentences`) | 문장별 타임코드(바뀐 문장만 재합성) |
 
@@ -390,7 +388,7 @@ if decision.approved:
 | `409 이미 있는 프로젝트 id` | `id` 를 명시했는데 이미 존재. 다른 id 를 쓰거나 `PUT` 으로 수정 |
 | `404 씬을 찾을 수 없습니다` | 응답 `detail.scene_ids` 에 실제 id 목록이 있다 |
 | 브릿지가 `API 서버에 연결하지 못했습니다` | `SHORTS_API_BASE_URL` 오타/서버 미기동. 또는 그 변수를 지워 로컬 모드로 |
-| MCP 클라이언트가 도구를 못 봄 | `cwd`/`PYTHONPATH` 확인, `python -m src.mcp_bridge --list` 로 7개가 나오는지 확인 |
+| MCP 클라이언트가 도구를 못 봄 | `cwd`/`PYTHONPATH` 확인, `python -m src.mcp_bridge --list` 로 6개가 나오는지 확인 |
 | 웹 UI 에서 CORS 오류 | `SHORTS_CORS_ALLOW_ORIGINS` 에 UI 주소 추가 후 재시작 |
 
 ---

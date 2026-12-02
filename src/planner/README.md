@@ -67,21 +67,6 @@ from src.models import StoryScript
 script = StoryScript.from_dict(plan)   # camera/lighting/papercraft_elements 는 scene.extras 로 보존
 ```
 
-서버·스튜디오·에이전트에서(P2-2):
-
-```bash
-# 편 주제로 계획서를 만들고 story.json 을 그 대본으로 교체(apply=true 기본)
-curl -s -X POST http://127.0.0.1:8000/api/projects/{id}/plan \
-  -H 'content-type: application/json' \
-  -d '{"palette": "greek_olympus", "scenes": 6}'
-
-# 미리보기만(대본은 그대로)
-curl -s -X POST http://127.0.0.1:8000/api/projects/{id}/plan -d '{"apply": false}'
-```
-
-MCP 로는 `shorts_plan_script`(같은 인자), 스튜디오는 ① 단계의 **AI로 대본 뽑기** 버튼입니다.
-계획서의 `palette`/`audio`/`warnings` 는 `story.json` 의 `meta.control_room.plan` 에 남습니다.
-
 ## 계획서 규격 (`schema: shorts-pipeline/plan@1`)
 
 | 필드 | 내용 |

@@ -287,7 +287,7 @@ gcloud billing budgets create \
 | 하고 싶은 것 | 손댈 곳 | 방법 |
 |---|---|---|
 | 무거운 렌더만 Cloud Run Job 으로 | `src/server/jobs.py` 의 `RenderRunner` | 로컬 스레드 대신 Job 실행 + 상태 폴링. 잡 상태·응답 계약(`job_id`, `poll_url`)은 유지 |
-| MCP(관제실)에서 원격 서버 보기 | `src/mcp_bridge/tools.py` | `SHORTS_API_BASE_URL=https://<VM>:8000` 만 지정(Http 백엔드). 도구 7종 명세는 그대로 |
+| MCP(관제실)에서 원격 서버 보기 | `src/mcp_bridge/tools.py` | `SHORTS_API_BASE_URL=https://<VM>:8000` 만 지정(Http 백엔드). 도구 6종 명세는 그대로 |
 | TTS 캐시를 GCS 에 | `src/providers/tts/cached_sentence_tts.py` + `SHORTS_TTS_CACHE_DIR` | GCS 는 파일시스템이 아니므로 `gcsfuse` 마운트 또는 "로컬 캐시 + 시작/종료 시 동기화" |
 | 완성본 자동 백업 | 새 스크립트(`scripts/` 예: `sync_outputs.sh`) | `gcloud storage rsync output/ gs://<bucket>/outputs/ --recursive` |
 | 스튜디오 UI 원격 접속 | `src/server/app.py` · `ui/studio.js` | `ui/` 는 정적 파일이라 API 서버가 서빙하지 않음 → `http.server` 로 띄우고 SSH 터널 2개(8000·8080) + `SHORTS_CORS_ALLOW_ORIGINS` 를 실제 오리진으로 제한 |
