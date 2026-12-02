@@ -231,8 +231,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title_fallback": {"ko": "이름을 감춘 신", "en": "The God With No Name"},
         "figure": {"ko": "망토를 두른 인물 실루엣", "en": "cloaked figure silhouette", "material": "card", "motion": "sway"},
         "cta": {
-            "ko": "새 신화는 매주 한 편. 팔로우.",
-            "en": "A new myth every week. Follow.",
+            "ko": "새 신화는 매주 한 편, 팔로우에서 이어진다.",
+            "en": "A new myth every week — it continues in your feed.",
         },
         "beats": [
             {
@@ -341,7 +341,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 ],
                 "lines": [
                     {
-                        "ko": "그리고 그 순간, {motif}가 빛을 낸다. 세계의 순서가 다시 매겨진다.",
+                        "ko": "그리고 그 순간, {motif}{motif_ga} 빛을 낸다. 세계의 순서가 다시 매겨진다.",
                         "en": "Then {motif_en} catches the light. The order of the world is redrawn.",
                     },
                     {
@@ -395,8 +395,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title_fallback": {"ko": "심해의 기록", "en": "A Record from the Deep"},
         "figure": {"ko": "정면을 보는 형체", "en": "a shape facing the frame", "material": "card", "motion": "none"},
         "cta": {
-            "ko": "심연은 매주 한 겹씩. 저장해 두어라.",
-            "en": "One layer deeper every week. Save it.",
+            "ko": "심연은 매주 한 겹씩 깊어진다. 저장해 두어라.",
+            "en": "The deep grows one layer every week. Save it.",
         },
         "beats": [
             {
@@ -559,7 +559,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "title_fallback": {"ko": "이름 없는 옛이야기", "en": "An Old Tale With No Name"},
         "figure": {"ko": "주인공 종이 인형", "en": "the paper protagonist", "material": "card", "motion": "sway"},
         "cta": {
-            "ko": "다음 옛이야기는 팔로우에서.",
+            "ko": "다음 옛이야기는 팔로우에서 이어진다.",
             "en": "The next old tale is one follow away.",
         },
         "beats": [
@@ -669,7 +669,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 ],
                 "lines": [
                     {
-                        "ko": "{motif}가 번쩍이자, 세상이 제자리로 돌아왔다. 그러나 대가는 남았다.",
+                        "ko": "{motif}{motif_ga} 번쩍이자, 세상이 제자리로 돌아왔다. 그러나 대가는 남았다.",
                         "en": "{motif_en_cap} flashes, the world snaps back — and the price remains.",
                     },
                     {
@@ -770,7 +770,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             {
                 "role": "climax",
                 "heads": [{"ko": "한 번", "en": "Once"}],
-                "lines": [{"ko": "그 순간, {motif}가 빛을 낸다.", "en": "In that moment, {motif_en} catches the light."}],
+                "lines": [{"ko": "그 순간, {motif}{motif_ga} 빛을 낸다.", "en": "In that moment, {motif_en} catches the light."}],
                 "stage": {
                     "ko": "접힌 조각이 팝업처럼 펼쳐지며 중심이 드러난다. 하단 1/3은 비워 둔다.",
                     "en": "A folded piece pops open and reveals the centre. Keep the lower third clear.",

@@ -571,11 +571,11 @@
       "role": "resolve",
       "time_range_s": [
         33.8,
-        41.9
+        42.7
       ],
       "narration": {
-        "ko": "기록은 여기서 끝나지 않는다. 다음 장은 아직 젖어 있다. 심연은 매주 한 겹씩. 저장해 두어라.",
-        "en": "The record does not end here. The next page is still wet. One layer deeper every week. Save it."
+        "ko": "기록은 여기서 끝나지 않는다. 다음 장은 아직 젖어 있다. 심연은 매주 한 겹씩 깊어진다. 저장해 두어라.",
+        "en": "The record does not end here. The next page is still wet. The deep grows one layer every week. Save it."
       },
       "camera": {
         "move": "slow_pull_out",
@@ -645,7 +645,7 @@
       ],
       "mood": "night",
       "transition": "fade",
-      "duration_hint_s": 8.1,
+      "duration_hint_s": 8.9,
       "heading": {
         "ko": "아직 젖은 장",
         "en": "Still Wet"
@@ -663,7 +663,7 @@
     "palette": "cthulhu_abyss",
     "scene_count": 6,
     "target_duration_s": 38.0,
-    "duration_s": 41.9,
+    "duration_s": 42.7,
     "languages": [
       "ko",
       "en"

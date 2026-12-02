@@ -626,6 +626,61 @@ class HelperTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+class PlanProseQualityTests(unittest.TestCase):
+    """P2-4: 템플릿 접합 문장이 납품 가능한지(조사·CTA·빈 자리표시자)."""
+
+    def test_josa_follows_batchim(self) -> None:
+        from src.planner.text import josa
+
+        self.assertEqual(josa("보름달"), "이")
+        self.assertEqual(josa("종이 촉수"), "가")
+        self.assertEqual(josa("편지"), "가")
+        self.assertEqual(josa("나무꾼"), "이")
+        self.assertEqual(josa("보름달", "은/는"), "은")
+        self.assertEqual(josa("종이 촉수", "을/를"), "를")
+        self.assertEqual(josa("사과", "과/와"), "와")
+        self.assertEqual(josa(""), "가")
+        self.assertEqual(josa("Cthulhu"), "가")  # 한글이 아니면 받침 없는 쪽
+
+    def test_generated_prose_has_no_template_artifacts(self) -> None:
+        import re as _re
+
+        for palette in ("greek_olympus", "cthulhu_abyss", "korean_folktale"):
+            for seed in (0, 3):
+                plan = create_planner("rule", palette=palette, seed=seed).generate_plan(
+                    "도깨비와 약속한 나무꾼" if palette == "korean_folktale" else "크툴루의 귀환",
+                    {"scenes": 6},
+                )
+                for scene in plan["scenes"]:
+                    for lang in ("ko", "en"):
+                        text = scene["narration"][lang]
+                        self.assertNotIn("{", text, f"{palette}/{seed}/{lang}: {text}")
+                        self.assertNotIn("  ", text)
+                        self.assertNotIn("..", text)
+                        self.assertFalse(_re.search(r"\s[.,!?]", text), text)
+                # 받침 있는 고유어 뒤에 '가' 가 붙는 오접합("보름달가") 금지
+                joined = " ".join(scene["narration"]["ko"] for scene in plan["scenes"])
+                self.assertNotRegex(joined, r"(달|꾼|신|수|물|불|밤|날|집|숲|왕|님)가\s")
+
+    def test_motif_particle_matches_the_word(self) -> None:
+        from src.planner.text import josa
+
+        plan = create_planner("rule", palette="korean_folktale", seed=2).generate_plan(
+            "도깨비와 약속한 나무꾼", {"scenes": 6}
+        )
+        climax = plan["scenes"][-2]["narration"]["ko"]
+        motif = plan["meta"]["motif"]["ko"]
+        self.assertIn(f"{motif}{josa(motif)}", climax)
+
+    def test_resolve_cta_reads_as_a_sentence(self) -> None:
+        plan = create_planner("rule", palette="greek_olympus", seed=0).generate_plan("제우스의 마지막 예언", {"scenes": 6})
+        resolve = plan["scenes"][-1]["narration"]["ko"]
+        self.assertIn("새 신화는 매주 한 편, 팔로우에서 이어진다.", resolve)
+        self.assertNotIn("매주 한 편. 팔로우.", resolve)
+        self.assertTrue(resolve.endswith("."), resolve)
+
+
+# ---------------------------------------------------------------------------
 class PlanPaletteRenderTests(unittest.TestCase):
     """P2-3: 계획서 palette 는 렌더 팔레트로, audio 는 경고로."""
 

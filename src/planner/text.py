@@ -76,6 +76,31 @@ def _stable_ratio(*parts: Any) -> float:
     return int.from_bytes(digest[:8], "big") / 2**64
 
 
+#: 한국어 조사 선택(받침 유무). 템플릿이 ``{motif}가`` 처럼 조사를 고정하면 "보름달가" 가 된다.
+JOSA_PAIRS = {
+    "이/가": ("이", "가"),
+    "은/는": ("은", "는"),
+    "을/를": ("을", "를"),
+    "과/와": ("과", "와"),
+}
+
+
+def josa(word: str, pair: str = "이/가") -> str:
+    """마지막 글자의 받침 유무로 조사를 고른다(한국어 템플릿 접합 품질).
+
+    ``josa("보름달")`` -> ``"이"``, ``josa("종이 촉수")`` -> ``"가"``.
+    한글이 아닌 글자로 끝나면 읽는 소리를 모르므로 받침 없는 쪽을 쓴다(영어 문장은 별도 템플릿).
+    """
+    with_batchim, without_batchim = JOSA_PAIRS[pair]
+    body = str(word or "").strip()
+    if not body:
+        return without_batchim
+    last = body[-1]
+    if not ("가" <= last <= "힣"):
+        return without_batchim
+    return without_batchim if (ord(last) - 0xAC00) % 28 == 0 else with_batchim
+
+
 def stable_pick(seq: Sequence[Any], *seed_parts: Any) -> Any:
     """시드 문자열로 목록에서 하나를 결정적으로 고른다(비어 있으면 None)."""
     if not seq:
