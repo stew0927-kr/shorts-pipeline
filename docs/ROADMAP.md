@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 4/8** — PR #9~#24 병합 · `247 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 5/8** — PR #9~#25 병합 · `250 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -152,7 +152,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: `src/planner/templates.py`, `rule_planner.py`
   - 완료 기준: 납품 가능한 문장으로 다듬거나, LLM 플래너 필요성을 문서화한다.
   - 검증: `python -m src.planner "크툴루의 귀환" --out /tmp/plan.json`
-- [ ] **P2-5** `tts-sync` 동기 호출 (문장 많으면 HTTP 응답이 길어진다)
+- [x] **P2-5** `tts-sync` 동기 호출 (문장 많으면 HTTP 응답이 길어진다) — PR #25 · `492e566`
   - 대상: `src/server/app.py`, `src/server/tts_sync.py`
   - 완료 기준: 잡 큐 이동 또는 문장별 스트리밍(SSE) 중 하나가 있다.
   - 검증: `python -m pytest tests/test_episode_api.py -q -k tts_sync`
@@ -201,3 +201,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P2-2 대본 기획 API·MCP·① UI | #22 | `78d9ea9` | 2026-12-02 | 238 passed · 계획서는 meta.control_room.plan |
 | P2-3 계획서 팔레트 렌더 반영·audio 경고 | #23 | `0871a94` | 2026-12-02 | 243 passed · 계획서>프로필>기본 |
 | P2-4 규칙 플래너 조사·CTA 다듬기 + LLM 범위 문서 | #24 | `47f63f4` | 2026-12-02 | 247 passed · josa·{motif_ga} |
+| P2-5 tts-sync 잡 큐(비동기)·kind 분리 | #25 | `492e566` | 2026-12-02 | 250 passed · MCP async |
