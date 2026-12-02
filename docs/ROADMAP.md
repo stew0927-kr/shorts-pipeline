@@ -10,7 +10,7 @@
 | 감사 기준 커밋 | `26d4552` (main, 2026-12-01) |
 | 감사 시점 테스트 | `182 passed` (skip 없음) · 커버리지 79% |
 | 감사 시점 미해결 | P0 5 · P1 9 · P2 8 |
-| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 5/8** — PR #9~#25 병합 · `250 passed` |
+| 현재 진행(2026-12-02) | **P0 5/5 · P1 9/9 · P2 6/8** — PR #9~#26 병합 · `252 passed` |
 
 ## 작업 규칙 (모든 항목 공통)
 
@@ -156,7 +156,7 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
   - 대상: `src/server/app.py`, `src/server/tts_sync.py`
   - 완료 기준: 잡 큐 이동 또는 문장별 스트리밍(SSE) 중 하나가 있다.
   - 검증: `python -m pytest tests/test_episode_api.py -q -k tts_sync`
-- [ ] **P2-6** 부분 렌더·씬 단위 재렌더 없음
+- [x] **P2-6** 부분 렌더·씬 단위 재렌더 없음 — PR #26 · `af1de51`
   - 대상: `src/server/jobs.py`, `RenderIn`
   - 완료 기준: `scene_ids[]` 로 일부 씬만 다시 렌더한다.
   - 검증: `python -m pytest tests/test_server_smoke.py -q -k scene_ids`
@@ -202,3 +202,4 @@ python -m src.cli build --script examples/myth_zeus_sample.json --profile myth_p
 | P2-3 계획서 팔레트 렌더 반영·audio 경고 | #23 | `0871a94` | 2026-12-02 | 243 passed · 계획서>프로필>기본 |
 | P2-4 규칙 플래너 조사·CTA 다듬기 + LLM 범위 문서 | #24 | `47f63f4` | 2026-12-02 | 247 passed · josa·{motif_ga} |
 | P2-5 tts-sync 잡 큐(비동기)·kind 분리 | #25 | `492e566` | 2026-12-02 | 250 passed · MCP async |
+| P2-6 scene_ids 부분 렌더(_partial_ 파일) | #26 | `af1de51` | 2026-12-02 | 252 passed |
