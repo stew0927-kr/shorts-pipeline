@@ -251,6 +251,14 @@ export PAPERCRAFT_HOME=~/.agents/skills/papercraft     # capture.py 가 있는 �
 # papercraft 로 세계를 한 번 만들어 두고, 그 프로젝트 폴더를 프로필에 지정
 ```
 
+선행 조건(스킬을 실제로 쓸 때만):
+
+- **Node 18+** (`npx`) — `capture.py` 는 Node 로 three.js 장면을 띄웁니다.
+- **Playwright Chromium** — `npx playwright install chromium` (헤드리스 브라우저로 장면을 찍습니다).
+- 스킬 폴더에 `scripts/capture.py` 와 `references/palettes.md` 가 있어야 합니다.
+- 없으면 프로필의 `fallback`(기본 `simple_card`)으로 그리고 `warnings` 에 이유를 남깁니다.
+  Docker 이미지에는 Node 가 없어 papercraft 프로필도 fallback 으로 렌더됩니다.
+
 ```yaml
 renderer:
   name: papercraft
@@ -390,6 +398,28 @@ $FF -ss 5 -i output/output_ko.mp4 -frames:v 1 /tmp/frame.png
 ```
 
 ---
+
+### 8-1. Docker 와 CI
+
+서버 + 렌더 파이프라인을 한 이미지로 띄울 수 있습니다(ffmpeg·한글 폰트 포함, 비루트 실행).
+
+```bash
+docker build -t shorts-pipeline .
+docker run --rm -p 8000:8000 \
+  -v "$PWD/data/projects:/data/projects" \
+  -v "$PWD/data/output:/app/output" \
+  -e SHORTS_CORS_ALLOW_ORIGINS=http://localhost:5173 \
+  shorts-pipeline
+# 상태 확인
+curl -s http://127.0.0.1:8000/api/health
+```
+
+- 환경변수는 `.env.example` 을 복사해 `.env` 로 두고 필요할 때만 바꿉니다(`.env` 는 커밋하지 않음).
+- 이미지에 Node/Playwright 가 없어 `papercraft` 렌더러는 `fallback(simple_card)` 로 동작합니다.
+  papercraft 로 렌더하려면 호스트에서 `python -m src.cli build ...` 를 쓰거나, Node·Chromium 을 넣은
+  이미지를 직접 만드세요.
+- GitHub Actions(`.github/workflows/test.yml`)가 `main` push·PR 마다 Python 3.10/3.12 에서
+  전체 `pytest` + 구조 경계 + CLI 드라이런을 돌립니다. 상태는 저장소 **Actions** 탭에서 봅니다.
 
 ## 9. 문제 해결
 
