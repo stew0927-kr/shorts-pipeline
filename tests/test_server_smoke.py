@@ -463,6 +463,7 @@ def test_bridge_tool_specs() -> None:
         "shorts_update_scene",
         "shorts_render_video",
         "shorts_get_status",
+        "shorts_plan_script",
         "shorts_hook_chips",
         "shorts_tts_sync",
     ]
@@ -512,6 +513,33 @@ def test_bridge_end_to_end(local_backend: bridge_tools.LocalBackend) -> None:
     envelope = bridge_tools.call_tool("shorts_get_status", {"project_id": project_id}, backend=local_backend)
     assert envelope["isError"] is False
     assert json.loads(envelope["content"][0]["text"])["project"]["id"] == project_id
+
+
+def test_bridge_plan_script_returns_plan_and_replaces_scenes(local_backend: bridge_tools.LocalBackend) -> None:
+    created = bridge_tools.invoke(
+        "shorts_create_project",
+        {"title": "크툴루의 귀환", "default_lang": "ko", "scenes": [{"narration": "시작"}]},
+        backend=local_backend,
+    )
+    project_id = created["project"]["id"]
+
+    planned = bridge_tools.invoke("shorts_plan_script", {"project_id": project_id, "palette": "cthulhu_abyss"}, backend=local_backend)
+    assert planned["planner"] == "rule" and planned["applied"] is True
+    assert planned["scene_count"] == 6
+    assert planned["palette"] == "cthulhu_abyss"
+    assert planned["plan"]["schema"] == "shorts-pipeline/plan@1"
+
+    project = bridge_tools.invoke("shorts_get_status", {"project_id": project_id}, backend=local_backend)["project"]
+    assert project["scene_count"] == 6
+    assert project["meta"]["control_room"]["plan"]["palette"]["name"] == "cthulhu_abyss"
+
+    preview = bridge_tools.invoke(
+        "shorts_plan_script", {"project_id": project_id, "apply": False, "scenes": 5}, backend=local_backend
+    )
+    assert preview["applied"] is False and preview["scene_count"] == 5
+    assert bridge_tools.invoke("shorts_get_status", {"project_id": project_id}, backend=local_backend)["project"][
+        "scene_count"
+    ] == 6
 
 
 def test_bridge_errors_are_reported(local_backend: bridge_tools.LocalBackend) -> None:
@@ -689,7 +717,7 @@ def test_mcp_stdio_server(tmp_path: Path) -> None:
     assert [item["id"] for item in lines] == [1, 2, 3, 4]  # 알림에는 응답하지 않는다
 
     assert lines[0]["result"]["serverInfo"]["name"] == "shorts-pipeline-bridge"
-    assert len(lines[1]["result"]["tools"]) == 6
+    assert len(lines[1]["result"]["tools"]) == 7
     created = lines[2]["result"]
     assert created["isError"] is False
     payload = created["structuredContent"]

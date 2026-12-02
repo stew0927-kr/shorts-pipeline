@@ -18,6 +18,7 @@
     POST   /api/projects/{id}/assets/{name} 소재 파일 업로드(본문 = 파일 바이트)
     GET    /api/projects/{id}/assets/file   소재 파일 내용(미리보기, ?path=assets/x.mp4)
     POST   /api/projects/{id}/tts-sync     문장별 TTS 재합성 + 타임코드
+    POST   /api/projects/{id}/plan         대본 기획(플래너) → 계획서·대본 반영
     POST   /api/projects/{id}/hook-chips   첫 문장 후킹 후보(규칙/직접 주입)
     GET    /api/profiles                   프로필 목록(선택 드롭다운)
     POST   /api/projects/{id}/render       렌더 잡 등록 -> job_id
@@ -44,6 +45,7 @@ from pydantic import BaseModel, ConfigDict
 
 from . import __version__
 from .jobs import MODE_AUTO, MODES, JobRegistry, RenderRunner
+from .planning import PlannerUnavailable, plan_project
 from .schema import DEFAULT_PROFILE, StoryValidationError
 from .store import ProjectExists, ProjectNotFound, ProjectStore
 from .tts_sync import EngineUnavailable, PipelineFeatureUnavailable, sync_project
@@ -173,6 +175,26 @@ class TTSSyncIn(BaseModel):
     sentences: dict[str, list[str]] | None = None
 
 
+class PlanIn(BaseModel):
+    """대본 기획 요청. 모두 선택이고, 비우면 편 제목·프로필·기본 언어를 쓴다.
+
+    ``apply``(기본 true) 면 계획서의 씬이 ``story.json`` 을 대체한다. ``False`` 면 미리보기만 한다.
+    API 키는 받지 않는다(LLM 플래너는 서버 환경변수 설정을 따른다).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    topic: str | None = None
+    planner: str | None = None
+    palette: str | None = None
+    scenes: int | None = None
+    duration_s: float | None = None
+    languages: list[str] | None = None
+    lang: str | None = None
+    seed: int | None = None
+    apply: bool = True
+
+
 class HookChipsIn(BaseModel):
     """후킹 첫 문장 후보 요청. ``candidates`` 를 주면 그것을 먼저 쓰고 모자라면 규칙으로 채운다."""
 
@@ -299,6 +321,16 @@ def create_app(
             },
         )
 
+    @app.exception_handler(PlannerUnavailable)
+    async def _planner_missing(_: Request, exc: PlannerUnavailable) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": str(exc),
+                "hint": "키 없이 대본을 만들려면 planner='rule' 을 쓰세요.",
+            },
+        )
+
     # -- 상태 --------------------------------------------------------------
     @app.get("/api/health", summary="관제실 상태 바용 헬스체크")
     def health() -> dict[str, str]:
@@ -418,6 +450,24 @@ def create_app(
             force=bool(body.get("force")),
             scene_durations=body.get("scene_durations"),
             sentences=body.get("sentences"),
+        )
+
+    # -- 대본 기획(플래너) -------------------------------------------------
+    @app.post("/api/projects/{project_id}/plan", summary="대본 기획 — 계획서를 만들고 대본에 반영")
+    def plan_script(project_id: str, payload: PlanIn | None = None) -> dict[str, Any]:
+        body = _payload(payload)
+        return plan_project(
+            store,
+            project_id,
+            topic=body.get("topic"),
+            planner=body.get("planner"),
+            palette=body.get("palette"),
+            scenes=body.get("scenes"),
+            duration_s=body.get("duration_s"),
+            languages=body.get("languages"),
+            lang=body.get("lang"),
+            seed=body.get("seed"),
+            apply=bool(body.get("apply", True)),
         )
 
     # -- 후킹 첫 문장 칩 ---------------------------------------------------
