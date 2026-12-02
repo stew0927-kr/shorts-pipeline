@@ -1596,6 +1596,46 @@
     return { head: Number.isFinite(head) ? Math.max(0, head) : 0, tail: Number.isFinite(tail) ? Math.max(0, tail) : 0 };
   }
 
+  /* 문장이 많으면 tts-sync 를 잡으로 돌린다(HTTP 응답이 길어지는 문제, P2-5).
+     잡 큐 경로와 동기 경로는 같은 결과 모양을 돌려주므로 아래 처리는 하나다. */
+  const TTS_JOB_THRESHOLD = 16;
+
+  async function waitTtsJob(id, pollUrl) {
+    for (let tries = 0; tries < 180; tries += 1) {
+      await sleep(1000);
+      const job = await api(pollUrl || `/api/jobs/${encodeURIComponent(id)}`);
+      if (job.status === "succeeded") return job.result || {};
+      if (job.status === "failed" || job.status === "cancelled" || job.status === "unavailable") {
+        const error = new Error(job.error || job.message || "tts-sync 잡이 끝나지 않았습니다.");
+        error.jobStatus = job.status;
+        throw error;
+      }
+      setSaved(`합성 중… ${job.progress || 0}%`, "info");
+    }
+    throw new Error("tts-sync 잡이 시간 안에 끝나지 않았습니다. 잠시 뒤 다시 시도해 주세요.");
+  }
+
+  async function postTtsSync(payload, useJob) {
+    const base = `/api/projects/${state.project.id}/tts-sync`;
+    if (!useJob) return api(base, { method: "POST", body: payload });
+    const accepted = await api(`${base}/jobs`, { method: "POST", body: payload });
+    return waitTtsJob(accepted.job_id, accepted.poll_url);
+  }
+
+  async function runTtsSync(payload, useJob) {
+    try {
+      return await postTtsSync(payload, useJob);
+    } catch (err) {
+      const engineMissing =
+        err.status === 502 || err.status === 503 || /엔진|engine|설치|연결/.test(String(err.message || ""));
+      if (!engineMissing) throw err;
+      const data = await postTtsSync({ ...payload, inner: "silent" }, useJob);
+      data.inner_provider = data.inner_provider || "silent";
+      toast("TTS 엔진이 없어 silent(오프라인 길이)로 동기화했습니다.", { tone: "wait" });
+      return data;
+    }
+  }
+
   async function syncTts(opts) {
     const o = opts || {};
     if (!state.project) {
@@ -1604,26 +1644,16 @@
     }
     await flushNarrationSave();  // 편집한 문장을 먼저 대본에 남긴다
     const payload = { sentences: sentencesPayload(), lang: state.lang, force: Boolean(o.force) };
+    const sentenceCount = Object.values(payload.sentences || {}).reduce(
+      (count, list) => count + (Array.isArray(list) ? list.length : 0),
+      0
+    );
     els.btnSync.disabled = true;
     els.btnResynth.disabled = true;
     setSaved("합성 중…", "info");
     try {
       if (state.online) {
-        let data;
-        try {
-          data = await api(`/api/projects/${state.project.id}/tts-sync`, { method: "POST", body: payload });
-        } catch (err) {
-          if (err.status === 502 || err.status === 503) {
-            data = await api(`/api/projects/${state.project.id}/tts-sync`, {
-              method: "POST",
-              body: { ...payload, inner: "silent" },
-            });
-            data.inner_provider = data.inner_provider || "silent";
-            toast("TTS 엔진이 없어 silent(오프라인 길이)로 동기화했습니다.", { tone: "wait" });
-          } else {
-            throw err;
-          }
-        }
+        const data = await runTtsSync(payload, sentenceCount >= TTS_JOB_THRESHOLD);
         state.tts = data;
         state.ttsMeta = {
           inner: data.inner_provider,
@@ -1833,7 +1863,7 @@
     if (!state.project) return;
     if (state.online) {
       try {
-        const data = await api(`/api/jobs?project_id=${encodeURIComponent(state.project.id)}&limit=6`);
+        const data = await api(`/api/jobs?project_id=${encodeURIComponent(state.project.id)}&limit=6&kind=render`);
         state.jobs = data.jobs || [];
       } catch (err) {
         /* 잡 목록은 없어도 화면이 돈다 */

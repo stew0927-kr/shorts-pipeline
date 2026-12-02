@@ -251,11 +251,20 @@ class JobRegistry:
         self._persist_state: dict[str, tuple[float, str]] = {}
 
     # -- 공개 API -----------------------------------------------------------
-    def create(self, project_id: str, request: Mapping[str, Any], *, mode: str) -> dict[str, Any]:
+    def create(
+        self,
+        project_id: str,
+        request: Mapping[str, Any],
+        *,
+        mode: str,
+        kind: str = "render",
+    ) -> dict[str, Any]:
+        """잡 하나를 만든다. ``kind`` 는 같은 큐를 쓰는 다른 작업(예: ``tts_sync``)을 구분한다."""
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         job = {
             "job_id": job_id,
             "project_id": project_id,
+            "kind": kind,
             "status": STATUS_QUEUED,
             "progress": 0,
             "mode": mode,
@@ -295,8 +304,8 @@ class JobRegistry:
             self._persist(job)
             return _copy(job)
 
-    def list(self, project_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        """최신순 목록. 메모리에 없는(재시작 전) 잡은 디스크 이력에서 채운다."""
+    def list(self, project_id: str | None = None, limit: int = 50, kind: str | None = None) -> list[dict[str, Any]]:
+        """최신순 목록. ``kind`` 를 주면 그 종류(render/tts_sync)만. 메모리에 없는 잡은 디스크 이력에서 채운다."""
         with self._lock:
             items = [self._jobs[job_id] for job_id in reversed(self._order)]
             seen = {job["job_id"] for job in items}
@@ -305,11 +314,13 @@ class JobRegistry:
                     items.append(job)
         if project_id:
             items = [job for job in items if job["project_id"] == project_id]
+        if kind:
+            items = [job for job in items if str(job.get("kind") or "render") == kind]
         items.sort(key=lambda job: str(job.get("created_at") or ""), reverse=True)
         return [_copy(job) for job in items[:limit]]
 
-    def latest_for(self, project_id: str) -> dict[str, Any] | None:
-        jobs = self.list(project_id=project_id, limit=1)
+    def latest_for(self, project_id: str, kind: str | None = None) -> dict[str, Any] | None:
+        jobs = self.list(project_id=project_id, limit=1, kind=kind)
         return jobs[0] if jobs else None
 
     # -- 취소 ---------------------------------------------------------------

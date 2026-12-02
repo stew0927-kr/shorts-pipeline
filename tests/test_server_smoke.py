@@ -542,6 +542,36 @@ def test_bridge_plan_script_returns_plan_and_replaces_scenes(local_backend: brid
     ] == 6
 
 
+def test_bridge_tts_sync_async_returns_job(local_backend: bridge_tools.LocalBackend) -> None:
+    """P2-5: MCP 도구도 async=true 면 잡으로 등록하고 shorts_get_status 로 결과를 준다."""
+    created = bridge_tools.invoke(
+        "shorts_create_project",
+        {"title": "tts 잡", "default_lang": "ko", "scenes": [{"narration": "첫 문장입니다. 둘째 문장입니다."}]},
+        backend=local_backend,
+    )
+    project_id = created["project"]["id"]
+
+    submitted = bridge_tools.invoke(
+        "shorts_tts_sync", {"project_id": project_id, "inner": "silent", "async": True}, backend=local_backend
+    )
+    job_id = submitted["job"]["job_id"]
+    assert submitted["job"]["kind"] == "tts_sync"
+
+    deadline = time.time() + 10
+    job: dict = {}
+    while time.time() < deadline:
+        job = bridge_tools.invoke("shorts_get_status", {"job_id": job_id}, backend=local_backend)["job"]
+        if job["status"] in TERMINAL:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "succeeded", job
+    assert job["result"]["scene_count"] == 1
+    assert job["result"]["scenes"][0]["sentences"]
+
+    sync = bridge_tools.invoke("shorts_tts_sync", {"project_id": project_id, "inner": "silent"}, backend=local_backend)
+    assert sync["scene_count"] == 1
+
+
 def test_bridge_errors_are_reported(local_backend: bridge_tools.LocalBackend) -> None:
     unknown = bridge_tools.call_tool("shorts_fly_to_moon", {}, backend=local_backend)
     assert unknown["isError"] is True

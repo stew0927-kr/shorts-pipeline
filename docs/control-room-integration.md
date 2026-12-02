@@ -14,7 +14,7 @@
         ▼                                  ▼
 ┌────────────────────────────────────────────────────┐
 │ src/server/app.py  (FastAPI, 경량)                  │
-│   /api/health · /api/projects · /api/jobs (24개)    │
+│   /api/health · /api/projects · /api/jobs (25개)    │
 │   src/server/store.py   projects/{id}/story.json    │
 │   src/server/jobs.py    렌더 잡 큐(백그라운드 스레드) │
 │   src/mcp_bridge/tools.py  도구 7종 + 백엔드 선택    │
@@ -141,6 +141,7 @@ curl -s http://127.0.0.1:8000/api/health
 | POST | `/api/projects/{id}/assets/{name}` | 소재 파일 업로드(본문 = 파일 바이트) | 201 |
 | GET | `/api/projects/{id}/assets/file` | 소재 파일 내용(미리보기, `?path=`) | 200 |
 | POST | `/api/projects/{id}/tts-sync` | 문장별 TTS 재합성 + 타임코드(대본은 안 바꿈) | 200 |
+| POST | `/api/projects/{id}/tts-sync/jobs` | 같은 계산을 잡으로 등록(즉시 `job_id`, 결과는 `GET /api/jobs/{id}` 의 `result`) | 202 |
 | POST | `/api/projects/{id}/plan` | 대본 기획 — 계획서(5~6컷)를 만들고 대본 반영(`apply=false` 면 미리보기) | 200 |
 | POST | `/api/projects/{id}/hook-chips` | 첫 문장 후킹 후보 3개 | 200 |
 | GET | `/api/profiles` | 프로필 목록(선택 드롭다운) | 200 |
@@ -148,7 +149,7 @@ curl -s http://127.0.0.1:8000/api/health
 | GET | `/api/jobs/{job_id}` | 잡 진행률 | 200 |
 | DELETE | `/api/jobs/{job_id}` | 렌더 잡 취소(대기 → 즉시 `cancelled`, 실행 중 → 다음 단계에서 중단) | 200 |
 | POST | `/api/jobs/{job_id}/cancel` | 위와 같은 취소(DELETE 를 못 쓰는 클라이언트용 별칭) | 200 |
-| GET | `/api/jobs?project_id=&limit=` | 잡 목록(최신순, 재시작 후에는 `projects/{id}/jobs/*.json` 이력) | 200 |
+| GET | `/api/jobs?project_id=&limit=&kind=` | 잡 목록(최신순, `kind=render\|tts_sync`. 재시작 후에는 `projects/{id}/jobs/*.json` 이력) | 200 |
 
 렌더 잡이 실패하면(취소는 제외) 서버가 편을 `blocked` 로 바꾸고 `blocked_reason` 에 실패 종류(`[설정]`/`[엔진]`/`[렌더]`)와 사유를 남긴다. 홈의 "막힌 편" 배너는 `GET /api/projects?status=blocked` 로 잡는다. `SHORTS_AUTO_BLOCK=0` 이면 끈다(`done`/`trash` 는 건드리지 않음).
 
@@ -236,7 +237,7 @@ curl -s http://127.0.0.1:8000/api/jobs/job_57673e581ad1
 | `shorts_get_status` | `job_id` 또는 `project_id` | 잡 진행률 / 프로젝트 + 최신 잡 |
 | `shorts_plan_script` | `project_id` (+`topic`, `palette`, `scenes`, `duration_s`, `languages`, `seed`, `apply`) | 주제로 대본 기획 → 계획서 + (기본) 대본 교체 |
 | `shorts_hook_chips` | `project_id` (+`topic`, `tone`, `count`, `candidates`) | ③ 첫 문장 후킹 후보(대본은 안 바꿈) |
-| `shorts_tts_sync` | `project_id` (+`lang`, `inner`, `force`, `sentences`) | 문장별 타임코드(바뀐 문장만 재합성) |
+| `shorts_tts_sync` | `project_id` (+`lang`, `inner`, `force`, `sentences`, `async`) | 문장별 타임코드(바뀐 문장만 재합성). `async=true` 면 잡 `job_id` |
 
 ### 등록(stdio MCP)
 
