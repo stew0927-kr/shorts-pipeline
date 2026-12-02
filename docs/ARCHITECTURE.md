@@ -5,7 +5,7 @@
 전체 데이터 흐름이 잡힙니다. 규격(대본 JSON, 계획서)의 필드 표는 `README.md` 와
 `src/planner/README.md` 에 있고, 이 문서는 "누가 무엇을 만들고 누가 소비하는가"에 집중합니다.
 
-- 마지막 갱신: 2026-11-29 (Phase 3: 자막 위치·원어 자막 블러 실렌더 · clip_kenburns 오프라인 모션 · MCP 도구 6종)
+- 마지막 갱신: 2026-12-02 (P2: 외부 영상 생성 계약 · 대본 기획 API/MCP/UI · MCP 도구 7종)
 - 테스트: `python -m pytest -q` → 182 passed (ffmpeg/Pillow 없으면 해당 테스트만 skip)
 
 ---
@@ -55,6 +55,7 @@ BuildResult  ──> CLI 출력 / --json / 서버 잡 상태(job)
 - **CLI**: `python -m src.cli build|inspect|voices|profiles` → `pipeline.build_language`
 - **플래너 CLI**: `python -m src.planner "아이디어" --out plan.json` → 대본 JSON 생성
 - **API/MCP**: `src.server`(FastAPI) + `src.mcp_bridge` → `projects/{id}/story.json` → `pipeline.build_language`
+- **API/MCP 기획**: `POST /api/projects/{id}/plan` / MCP `shorts_plan_script` → `src.planner` 계획서 → `story.json`
 
 ### 편(Episode) 운영 흐름 — 대본을 만들기 전/도중에 쓰는 세 가지
 
@@ -169,10 +170,11 @@ ui/         스튜디오 6단계 편 작업 화면(정적 HTML/CSS/JS) + 프로�
 | `src/server/store.py` | ⑦ | `projects/` JSON 저장소(원자적 쓰기, `story.json` 단일 진실, `used_assets.json` 기록) |
 | `src/server/jobs.py` | ⑦ | 백그라운드 렌더 잡 큐(`JobRegistry`, `RenderRunner`) |
 | `src/server/tts_sync.py` | ⑦ | 대본 → `SceneText` → 문장 타임코드 어댑터(파이프라인은 함수 안에서만 import) |
+| `src/server/planning.py` | ⑦ | 대본 기획 어댑터 — 편 주제 → `src.planner` 계획서 → (기본) `story.json` 교체·`meta.control_room.plan` 기록(플래너는 함수 안에서만 import) |
 | `src/mcp_bridge/__init__.py` | ⑦ | MCP 브릿지 공개 API |
 | `src/mcp_bridge/__main__.py` | ⑦ | stdio MCP 서버 진입점 |
 | `src/mcp_bridge/server.py` | ⑦ | MCP 프로토콜 처리(`initialize` / `tools.list` / `tools.call`) |
-| `src/mcp_bridge/tools.py` | ⑦ | 도구 6종 명세(만들기·씬 수정·렌더·상태·후킹 칩·문장 TTS) + Local/Http 백엔드 |
+| `src/mcp_bridge/tools.py` | ⑦ | 도구 7종 명세(만들기·씬 수정·렌더·상태·대본 기획·후킹 칩·문장 TTS) + Local/Http 백엔드 |
 | `tests/test_pipeline_smoke.py` | — | 모델·프로필·자막·렌더·합성·CLI 스모크(ffmpeg 있으면 실제 mp4) |
 | `tests/test_planner_smoke.py` | — | 팔레트·비트·검증기·LLM 어댑터·플래너 CLI |
 | `tests/test_server_smoke.py` | — | API CRUD·잡 상태·MCP 브릿지·스텁 파이프라인 경로 |
@@ -308,6 +310,7 @@ renderer = create_video_renderer('my_video_api', {'api_key': '...', 'provider_op
 | `GET /api/projects/{id}/assets/used` | — | `{version, updated_at, count, assets[]}` | `used_assets.json` 그대로 |
 | `POST /api/projects/{id}/assets/used` | `{assets: [url \| {url\|asset_hash\|path, label?, scene_id?}], source?}` | `{added[], skipped[], count, assets[]}` | 같은 키는 처음 것만, 201 |
 | `POST /api/projects/{id}/assets/filter` | `{assets: [...]}` | `{fresh[], used[], counts}` | 기록은 바꾸지 않음 |
+| `POST /api/projects/{id}/plan` | `{topic?, planner?, palette?, scenes?, duration_s?, languages?, apply?}` | `{plan, project, scene_count, warnings}` | 규칙 플래너는 키 없이 5~6컷 생성. `apply=false` 면 대본 유지 |
 | `POST /api/projects/{id}/tts-sync` | `{lang?, profile?, inner?, speed?, voice?, force?, scene_durations?, sentences?}` | `TTSSyncResult.to_dict()` + `project_id` | 대본은 바꾸지 않음. `inner="silent"` 면 오프라인. 장면 길이는 렌더와 같은 식 `max(head+발화+tail, 힌트)` 이라 `total_duration_s` 가 mp4 길이와 같다 |
 | `POST /api/projects/{id}/hook-chips` | `{topic?, tone?, profile?, lang?, count?, candidates?}` | `HookChipResult.to_dict()` + `project_id` | `candidates` 가 있으면 그것을 앞에 쓰고 모자라면 규칙으로 채움 |
 | `GET /api/projects/{id}/assets` | `dir?=` | `{assets[], count}` | 편의 `assets/` 폴더를 훑는다. 항목마다 `asset_path`(렌더용 절대 경로)·`path`(프로젝트 상대)·`url`(미리보기)·`kind` |
