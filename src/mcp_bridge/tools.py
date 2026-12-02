@@ -1,10 +1,11 @@
 """관제실·Hermes 에이전트가 호출하는 쇼츠 도구 명세와 핸들러.
 
-도구 6종
+도구 7종
     shorts_create_project  대본(씬 목록)으로 새 프로젝트 만들기
     shorts_update_scene    씬 하나의 나레이션/비주얼/설정 수정
     shorts_render_video    렌더 잡 등록 (즉시 job_id 반환)
     shorts_get_status      잡 진행률 또는 프로젝트 최신 상태 조회
+    shorts_plan_script     주제로 대본 기획(플래너) → 계획서 반환·대본 반영
     shorts_hook_chips      첫 문장 후킹 후보 3개(톤별 규칙 + 직접 주입)
     shorts_tts_sync        문장별 TTS 재합성 + 타임코드(부분 재생성)
 
@@ -13,7 +14,7 @@
     * 없으면 같은 저장소(``projects/``)를 직접 읽고 쓴다(서버 없이 CLI/MCP 로 쓰는 경우).
 
 두 방식 모두 같은 ``src.server.store`` / ``src.server.jobs`` 를 쓰므로 결과 해석이 같다.
-마지막 두 도구(후킹 칩·문장 TTS)는 파이프라인 모듈을 함수 안에서만 불러온다(서버 단독 배치 보호).
+마지막 세 도구(대본 기획·후킹 칩·문장 TTS)는 파이프라인 모듈을 함수 안에서만 불러온다(서버 단독 배치 보호).
 """
 
 from __future__ import annotations
@@ -127,6 +128,30 @@ TOOLS: list[dict[str, Any]] = [
                 "job_id": {"type": "string"},
                 "project_id": {"type": "string"},
             },
+        },
+    },
+    {
+        "name": "shorts_plan_script",
+        "description": (
+            "주제 한 줄로 대본을 기획한다(규칙 플래너 기본, 키 불필요). 계획서(씬·카메라·조명·팔레트)를 "
+            "돌려주고, apply=true(기본)면 그 씬으로 편 대본(story.json)을 교체한다. "
+            "미리보기만 하려면 apply=false. 편 상태·프로필은 그대로 둔다."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "topic": {"type": "string", "description": "주제(생략 시 편 제목·meta.studio.topic)"},
+                "planner": {"type": "string", "enum": ["rule", "openai"], "description": "rule=오프라인 규칙, openai=LLM(서버 환경변수 키 필요)"},
+                "palette": {"type": "string", "description": "팔레트 프리셋 이름(생략 시 주제 키워드로 자동)"},
+                "scenes": {"type": "integer", "enum": [5, 6], "description": "컷 수(5 또는 6)"},
+                "duration_s": {"type": "number", "description": "목표 길이(초, 8~180)"},
+                "languages": {"type": "array", "items": {"type": "string"}, "description": "대본 언어(기본: 편 기본 언어 + en)"},
+                "lang": {"type": "string", "description": "languages 대신 한 언어만"},
+                "seed": {"type": "integer", "description": "문장 변형 시드(규칙 플래너)"},
+                "apply": {"type": "boolean", "default": True, "description": "false 면 대본을 바꾸지 않고 계획서만"},
+            },
+            "required": ["project_id"],
         },
     },
     {
@@ -273,6 +298,12 @@ class LocalBackend:
             }
         raise BridgeError("job_id 또는 project_id 중 하나가 필요합니다.")
 
+    def _shorts_plan_script(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        return {"ok": True, "backend": self.kind, **_plan_script(self.store, project_id, args)}
+
     def _shorts_hook_chips(self, args: dict[str, Any]) -> dict[str, Any]:
         project_id = str(args.get("project_id") or "")
         if not project_id:
@@ -387,6 +418,14 @@ class HttpBackend:
             }
         raise BridgeError("job_id 또는 project_id 중 하나가 필요합니다.")
 
+    def _shorts_plan_script(self, args: dict[str, Any]) -> dict[str, Any]:
+        project_id = str(args.get("project_id") or "")
+        if not project_id:
+            raise BridgeError("project_id 가 필요합니다.")
+        body = {key: value for key, value in args.items() if key != "project_id"}
+        payload = self._request("POST", f"/api/projects/{project_id}/plan", json=body)
+        return {"ok": True, "backend": self.kind, **payload}
+
     def _shorts_hook_chips(self, args: dict[str, Any]) -> dict[str, Any]:
         project_id = str(args.get("project_id") or "")
         if not project_id:
@@ -484,6 +523,31 @@ def _profile_tone(profile_ref: str) -> str | None:
         return load_profile(profile_ref).planner_tone
     except (ProfileError, OSError):
         return None
+
+
+def _plan_script(store: ProjectStore, project_id: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    """대본 기획(서버 API 와 같은 규칙: 플래너·팔레트·컷 수·언어·apply)."""
+    try:
+        from src.server.planning import PlannerUnavailable, plan_project
+        from src.server.tts_sync import PipelineFeatureUnavailable
+    except Exception as exc:  # noqa: BLE001 - 서버 패키지는 항상 같이 있지만 방어
+        raise BridgeError(f"대본 기획 모듈을 불러올 수 없습니다: {exc}") from exc
+    try:
+        return plan_project(
+            store,
+            project_id,
+            topic=args.get("topic"),
+            planner=args.get("planner"),
+            palette=args.get("palette"),
+            scenes=args.get("scenes"),
+            duration_s=args.get("duration_s"),
+            languages=args.get("languages"),
+            lang=args.get("lang"),
+            seed=args.get("seed"),
+            apply=bool(args.get("apply", True)),
+        )
+    except (PipelineFeatureUnavailable, PlannerUnavailable) as exc:
+        raise BridgeError(str(exc)) from exc
 
 
 def _hook_chips(store: ProjectStore, project_id: str, args: Mapping[str, Any]) -> dict[str, Any]:
